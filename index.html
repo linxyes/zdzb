@@ -129,6 +129,32 @@ td{overflow:visible;text-overflow:clip;white-space:nowrap}
   th,td{white-space:normal}
   .code,.tm,.fd,.up,.dn,.zbc,.lb,.bt{white-space:nowrap}
 }
+/* 手机双排（360px 起）：强制并排、保留行业列，隐藏代码列；炸板另隐藏炸板次数 */
+@media(min-width:360px) and (max-width:640px){
+  body{padding:8px 6px 20px}
+  .panels2{grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}
+  .inner2{grid-template-columns:1fr 1fr}
+  .inner2 .tw:first-child{border-right:1px solid var(--bd)}
+  .panel{border-radius:9px;margin-bottom:8px}
+  .ph{padding:7px 6px;gap:4px}
+  .ph h2{font-size:12px}
+  .ph .cnt{font-size:8px;padding:0 5px}
+  .phant{padding:6px 6px;font-size:10px;gap:2px 6px}
+  table{font-size:9px}
+  th{padding:4px 1.5px;font-size:8.5px;white-space:normal;line-height:1.15}
+  td{padding:4px 1.5px;white-space:normal;line-height:1.2}
+  .code,.tm,.fd,.up,.dn,.zbc,.lb,.bt{white-space:nowrap}
+  .tm{font-size:8.5px}
+  .lb{font-size:8.5px;padding:0 3px;border-radius:3px}
+  .bt{font-size:7px;margin-left:1px;padding:0 2px}
+  .kpis{grid-template-columns:1fr 1fr}
+  .kpi.k3{grid-column:span 2}
+  .t-lian th:nth-child(3),.t-lian td:nth-child(3),
+  .t-dt th:nth-child(2),.t-dt td:nth-child(2),
+  .t-fb th:nth-child(2),.t-fb td:nth-child(2),
+  .t-zb th:nth-child(2),.t-zb td:nth-child(2),
+  .t-zb th:nth-child(4),.t-zb td:nth-child(4){display:none}
+}
 </style>
 </head>
 <body>
@@ -161,14 +187,14 @@ td{overflow:visible;text-overflow:clip;white-space:nowrap}
 <div class="panels2">
   <div class="panel">
     <div class="ph"><h2>连板股票</h2><span class="cnt" id="lianCnt">--</span></div>
-    <div class="tw"><table>
+    <div class="tw"><table class="t-lian">
       <thead><tr><th>连板</th><th>名称</th><th>代码</th><th>行业</th><th>首封</th><th style="text-align:right">封单</th></tr></thead>
       <tbody id="lianBody"></tbody>
     </table></div>
   </div>
   <div class="panel">
     <div class="ph"><h2>跌停股票</h2><span class="cnt" id="dtCnt">--</span></div>
-    <div class="tw"><table>
+    <div class="tw"><table class="t-dt">
       <thead><tr><th>名称</th><th>代码</th><th>封跌停时间</th><th>行业</th><th style="text-align:right">封单</th></tr></thead>
       <tbody id="dtBody"></tbody>
     </table></div>
@@ -179,11 +205,11 @@ td{overflow:visible;text-overflow:clip;white-space:nowrap}
   <div class="phant" id="indTop"></div>
   <div class="phant concept" id="conceptTop"><span class="tt">概念Top：</span><span class="it">加载中…</span></div>
   <div class="inner2">
-    <div class="tw"><table>
+    <div class="tw"><table class="t-fb">
       <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:right">封单</th><th>行业</th></tr></thead>
       <tbody id="fbBody1"></tbody>
     </table></div>
-    <div class="tw"><table>
+    <div class="tw"><table class="t-fb">
       <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:right">封单</th><th>行业</th></tr></thead>
       <tbody id="fbBody2"></tbody>
     </table></div>
@@ -192,11 +218,11 @@ td{overflow:visible;text-overflow:clip;white-space:nowrap}
 <div class="panel">
   <div class="ph"><h2>炸板列表</h2><span class="cnt" id="zbCnt">--</span></div>
   <div class="inner2">
-    <div class="tw"><table>
+    <div class="tw"><table class="t-zb">
       <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:center">炸板</th><th style="text-align:right">涨跌幅</th><th>行业</th></tr></thead>
       <tbody id="zbBody1"></tbody>
     </table></div>
-    <div class="tw"><table>
+    <div class="tw"><table class="t-zb">
       <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:center">炸板</th><th style="text-align:right">涨跌幅</th><th>行业</th></tr></thead>
       <tbody id="zbBody2"></tbody>
     </table></div>
