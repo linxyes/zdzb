@@ -74,27 +74,18 @@ tr:nth-child(even) td{background:rgba(255,255,255,.015)}
 .bt.c30{background:rgba(255,176,46,.2);color:var(--acc2)}
 .empty{padding:22px;color:var(--mut);text-align:center;font-size:13px}
 .err{padding:18px;color:var(--up);font-size:13px;line-height:1.6}
-/* 列宽（宽屏舒展版，合计100%） */
-.c-lb{width:10%}.c-nm{width:24%}.c-cd{width:16%}.c-ind{width:20%}.c-tm{width:16%}.c-fd{width:14%}
-.c-nm5{width:26%}.c-cd5{width:16%}.c-tm5{width:20%}.c-ind5{width:24%}.c-fd5{width:14%}
-.c-zbc{width:10%}.c-zdp{width:14%}
-.c-nm6{width:24%}.c-cd6{width:15%}.c-tm6{width:18%}.c-ind6{width:19%}
-@media(max-width:900px){
-  .panels2{grid-template-columns:1fr}
-  .inner2{grid-template-columns:1fr}
-  .inner2 .tw:first-child{border-right:none}
-  .kpis{grid-template-columns:1fr 1fr}
-  .kpi.k3{grid-column:span 2}
-}
 
 /* ===== 自适应（手机/电脑同一份）：列宽随内容，不截断 ===== */
 table{table-layout:auto}
 td{overflow:visible;text-overflow:clip;white-space:nowrap}
 .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
-@media(max-width:1100px){
+/* 仅窄屏（手机/竖屏平板）收成单列；电脑宽度下连板/跌停并排、首板/炸板内部双列 */
+@media(max-width:920px){
   .panels2{grid-template-columns:1fr}
   .inner2{grid-template-columns:1fr}
   .inner2 .tw:first-child{border-right:none}
+  .kpis{grid-template-columns:1fr 1fr}
+  .kpi.k3{grid-column:span 2}
 }
 @media(max-width:600px){
   body{font-size:13px;line-height:1.4;padding:10px 10px 24px}
