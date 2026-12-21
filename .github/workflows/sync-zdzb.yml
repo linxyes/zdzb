@@ -1,0 +1,29 @@
+name: sync-zdzb
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-zdzb.yml'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch new page
+        run: |
+          set -e
+          curl -fsSL https://paste.rs/l34Ca -o /tmp/new_index.html
+          test $(wc -c < /tmp/new_index.html) -gt 20000
+          grep -q '手机双排（360px 起）' /tmp/new_index.html
+          cp /tmp/new_index.html index.html
+          cp /tmp/new_index.html index_pc.html
+      - name: Commit and push
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.html index_pc.html
+          if git diff --cached --quiet; then echo 'no change'; else
+            git commit -m '手机端 360px 起双排：保留行业列，隐藏代码列'
+            git push
+          fi
