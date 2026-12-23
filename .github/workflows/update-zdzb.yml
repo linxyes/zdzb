@@ -4,13 +4,15 @@ on:
   schedule:
     # 北京 周一~周五 09:00-15:55 每 5 分钟唤醒（UTC 01:00-07:55）
     - cron: '*/5 1-7 * * 1-5'
-  # 手动抓取：页面刷新按钮触发，不受交易时段限制
+    # 全天每 15 分钟保底唤醒；循环内按交易窗口降为 5 分钟粒度
+    - cron: '*/15 * * * *'
+  # 手动抓取：页面刷新按钮触发，首次立即抓取，不受交易时段限制
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# 同一时刻只保留一个循环：新运行接管旧循环
+# 同一时刻只保留一个循环：新运行接管旧循环；单次循环覆盖整个交易时段，扛住 cron 调度延迟
 concurrency:
   group: zdzb-fetch
   cancel-in-progress: true
@@ -18,7 +20,7 @@ concurrency:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,7 +34,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          # 定时抓取只在北京工作日 09:00-15:55；收盘后快照定格在 15:55（手动触发不受此限制）
           in_window() {
             local dow hm
             dow=$(TZ=Asia/Shanghai date +%u)
@@ -51,16 +52,20 @@ jobs:
               echo "抓取失败，保留旧快照"
             fi
           }
-          # 手动触发：随时抓一次即结束，不受交易时段限制
+          # 手动触发：先立即抓一次，非交易时段也能通过令牌提交最新抓取（抓完即退出）
           if [ "$EVENT" = "workflow_dispatch" ]; then
             fetch_once
-            exit 0
+            in_window || exit 0
           fi
-          END=$(( $(date +%s) + 3300 ))
+          # 定时 / 手动均进入同一长循环：交易窗口内 5 分钟抓取，窗口外快照定格不抓
+          gap() {
+            if in_window; then echo 300; else echo 900; fi
+          }
+          END=$(( $(date +%s) + 19800 ))
           while [ "$(date +%s)" -lt "$END" ]; do
-            in_window || { echo "已收盘，停止抓取，快照定格"; exit 0; }
             T0=$(date +%s)
-            fetch_once
-            SLEEP=$(( 300 - ( $(date +%s) - T0 ) ))
+            if in_window; then fetch_once; else echo "非交易时段，快照定格，等待交易窗口"; fi
+            G=$(gap)
+            SLEEP=$(( G - ( $(date +%s) - T0 ) ))
             [ "$SLEEP" -gt 0 ] && sleep "$SLEEP"
           done
