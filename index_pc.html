@@ -24,7 +24,7 @@ h1{font-size:26px;font-weight:800;letter-spacing:.5px}
 .btn:hover{background:rgba(76,154,255,.18)}
 .btn:active{background:rgba(76,154,255,.26)}
 .btn.loading{opacity:.55;pointer-events:none}
-.hint{color:var(--mut);font-size:12px;margin-left:auto}
+.snap{display:flex;flex-direction:column;gap:2px}.hint{color:var(--mut);font-size:12px;line-height:1.3}
 /* ===== KPI ===== */
 .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:14px}
 .kpi{background:linear-gradient(135deg,var(--card),var(--card2));border:1px solid var(--bd);border-radius:12px;padding:18px 22px;position:relative;overflow:hidden}
@@ -168,10 +168,9 @@ td{overflow:visible;text-overflow:clip;white-space:nowrap}
   <div class="title-row"><span class="live-dot"></span><h1>A股涨跌炸板</h1></div>
   <div class="meta-row">
     <span class="trade">交易日 <b id="tradeDay">--</b></span>
-    <span class="clock" id="clock">--:--:--</span>
-    <button class="btn" id="refreshBtn">刷新</button><button class="btn" id="cfgBtn">令牌</button>
+    <div class="snap"><span class="clock" id="clock">快照 --</span><div class="hint" id="hint">--:-- 后自动刷新</div></div>
+    <button class="btn" id="cfgBtn">令牌</button><button class="btn" id="refreshBtn">刷新</button>
   </div>
-  <div class="hint" id="hint">交易时段 · 每 5 分钟自动刷新</div>
 </header>
 <div id="cfg" class="cfg"><div>盘中手动抓取需一个<b>仅 zdzb 仓库、Actions 写权限</b>的细粒度令牌；只保存在本机浏览器，不上传、不写入页面文件。</div><div style="margin-top:6px"><input id="tk" type="password" placeholder="github_pat_..." autocomplete="off"><button class="btn sm" id="tsBtn">保存</button><button class="btn sm" id="tcBtn">清除</button><span id="tst"></span></div></div>
 <div id="msg" class="msg" hidden></div>
@@ -246,30 +245,30 @@ function fmtTime(v){if(v==null)return'--';const s=String(Math.floor(v)).padStart
 function fmtFund(v){return v>=1e8?(v/1e8).toFixed(2)+'亿':Math.round(v/1e4)+'万'}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function board(c){if(/^(920|8|4)/.test(c))return'30cm';if(/^(300|301|688|689)/.test(c))return'20cm';return''}
-function inWindow(){const n=bjNow(),dow=n.getUTCDay();if(dow===0||dow===6)return false;const hm=n.getUTCHours()*100+n.getUTCMinutes();return hm>=800&&hm<=1555}
+function inWindow(){const n=bjNow(),dow=n.getUTCDay();if(dow===0||dow===6)return false;const hm=n.getUTCHours()*100+n.getUTCMinutes();return hm>=900&&hm<=1555}
 function note(t){$('msg').textContent=t;$('msg').hidden=false}
 function pat(){try{return localStorage.getItem('zdzb_pat')||''}catch(e){return ''}}
-function updateStatus(){const on=inWindow();$('hint').textContent=on?'交易时段 · 每 5 分钟自动抓取':'已收盘 · 快照定格，不再抓取';document.querySelector('.live-dot').classList.toggle('off',!on);$('refreshBtn').disabled=!on}
+function updateStatus(){const on=inWindow();document.querySelector('.live-dot').classList.toggle('off',!on);$('refreshBtn').disabled=!on}
 function render(d){const zt=d.zt,dt=d.dt,zb=d.zb,date=d.td,md=mmdd(date);const first=zt.pool.filter(x=>x.lbc===1);const lian=zt.pool.filter(x=>x.lbc>=2).sort((a,b)=>b.lbc-a.lbc||a.fbt-b.fbt);const dtList=[...dt.pool].sort((a,b)=>b.fund-a.fund);const zbList=[...zb.pool].sort((a,b)=>b.fbt-a.fbt);const c2030=first.filter(x=>board(x.c));const c20=c2030.filter(x=>board(x.c)==='20cm').length;const c30=c2030.filter(x=>board(x.c)==='30cm').length;const mx=c2030.length?c2030.reduce((a,b)=>b.fund>a.fund?b:a):null;
 document.getElementById('tradeDay').textContent=fullDate(date);['k1dt','k2dt','k3dt'].forEach(id=>document.getElementById(id).textContent='·'+md);document.getElementById('k1a').textContent=first.length;document.getElementById('k1b').textContent=zt.tc;document.getElementById('k1sub').textContent='首板占 '+(zt.tc?Math.round(first.length/zt.tc*100):0)+'% · 连板 '+lian.length+' 家';document.getElementById('k2a').textContent=dt.tc;document.getElementById('k2b').textContent=zb.tc;document.getElementById('k2sub').textContent='封板率 '+(zt.tc+zb.tc?Math.round(zt.tc/(zt.tc+zb.tc)*100):0)+'% · 炸板 '+zb.tc+' 家';document.getElementById('k3a').textContent=c2030.length;document.getElementById('k3b').textContent=mx?fmtFund(mx.fund):'--';document.getElementById('k3sub').textContent='20cm '+c20+' · 30cm '+c30+(mx?' · 最大封单 '+mx.n:'');
 document.getElementById('lianCnt').textContent=lian.length+' 只';document.getElementById('lianBody').innerHTML=lian.length?lian.map(x=>'<tr><td><span class="lb lb'+x.lbc+'">'+x.lbc+'板</span></td><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="ind">'+esc(x.hybk)+'</td><td class="fd">'+fmtFund(x.fund)+'</td></tr>').join(''):'<tr><td colspan="6" class="empty">无连板个股</td></tr>';
 document.getElementById('dtCnt').textContent=dt.tc+' 只 · 封单降序';document.getElementById('dtBody').innerHTML=dtList.length?dtList.map(x=>'<tr><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.lbt)+'</td><td class="ind">'+esc(x.hybk)+'</td><td class="fd">'+fmtFund(x.fund)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty">无跌停个股</td></tr>';
 const fb=[...first].sort((a,b)=>b.fbt-a.fbt);const cnt={};fb.forEach(x=>cnt[x.hybk]=(cnt[x.hybk]||0)+1);const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,5);document.getElementById('fbCnt').textContent=fb.length+' 只 · 封板时间降序 · 双列';document.getElementById('indTop').innerHTML='<span class="tt">行业Top：</span>'+top.map(([k,v])=>'<span class="it">'+esc(k)+' <b>'+v+'</b></span>').join('');const fbRows=fb.map(x=>{const b=board(x.c);const tag=b?'<span class="bt'+(b==='30cm'?' c30':'')+'">'+b+'</span>':'';return '<tr><td class="nm">'+esc(x.n)+tag+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="fd">'+fmtFund(x.fund)+'</td><td class="ind">'+esc(x.hybk)+'</td></tr>'});const fmid=Math.ceil(fbRows.length/2);document.getElementById('fbBody1').innerHTML=fbRows.slice(0,fmid).join('')||'<tr><td colspan="5" class="empty">无首板个股</td></tr>';document.getElementById('fbBody2').innerHTML=fbRows.slice(fmid).join('');document.getElementById('conceptTop').innerHTML='<span class="tt">概念Top：</span>'+((d.concept_top||[]).length?(d.concept_top||[]).map(function(x){return '<span class="it">'+esc(x[0])+' <b>'+x[1]+'</b></span>'}).join(''):'<span class="it">暂无概念数据</span>');
 document.getElementById('zbCnt').textContent=zb.tc+' 只 · 封板时间降序 · 双列';const zbRows=zbList.map(x=>{const z=(x.zdp>0?'+':'')+x.zdp.toFixed(2)+'%';return '<tr><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="zbc">'+(x.zbc||0)+'</td><td class="'+(x.zdp>=0?'up':'dn')+'">'+z+'</td><td class="ind">'+esc(x.hybk)+'</td></tr>'});const zmid=Math.ceil(zbRows.length/2);document.getElementById('zbBody1').innerHTML=zbRows.slice(0,zmid).join('')||'<tr><td colspan="6" class="empty">无炸板个股</td></tr>';document.getElementById('zbBody2').innerHTML=zbRows.slice(zmid).join('')}
-var busy=false,curU='',polling=0;
+var busy=false,curU='',polling=0,next=0,MS=300000;
 function load(manual){
 if(busy)return;busy=true;
 const b=$('refreshBtn');b.classList.add('loading');b.textContent='刷新中';
 fetch('zdzb_latest.json?ts='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
 if(!j||!j.zt||!j.zt.pool)throw new Error('数据格式异常');
-curU=j.u;render(j);$('clock').textContent=j.u;$('msg').hidden=true;
-}).catch(function(e){if(manual)note('刷新失败：'+e.message+'，已保留上次数据')}).then(function(){busy=false;b.classList.remove('loading');b.textContent='刷新';updateStatus()});
+curU=j.u;render(j);$('clock').textContent='快照 '+j.u;$('msg').hidden=true;
+}).catch(function(e){if(manual)note('刷新失败：'+e.message+'，已保留上次数据')}).then(function(){busy=false;b.classList.remove('loading');b.textContent='刷新';next=Date.now()+MS;updateStatus()});
 }
 function poll(){
 var n=0,old=curU;clearInterval(polling);
 polling=setInterval(function(){n++;
 fetch('zdzb_latest.json?ts='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
-if(j&&j.u!==old){curU=j.u;render(j);$('clock').textContent=j.u;note('已抓取到最新数据 '+j.u);clearInterval(polling);}
+if(j&&j.u!==old){curU=j.u;render(j);$('clock').textContent='快照 '+j.u;note('已抓取到最新数据 '+j.u);clearInterval(polling);}
 }).catch(function(){});
 if(n>=12)clearInterval(polling);
 },10000);
@@ -289,9 +288,14 @@ $('refreshBtn').addEventListener('click',function(){if(!inWindow()){note('已收
 $('cfgBtn').addEventListener('click',function(){var on=$('cfg').classList.toggle('on');if(on)$('tst').textContent=pat()?'已设置':'未设置';});
 $('tsBtn').addEventListener('click',function(){var v=$('tk').value.trim();if(!v){note('请输入令牌');return;}try{localStorage.setItem('zdzb_pat',v)}catch(e){note('浏览器不允许保存');return;}$('tk').value='';$('cfg').classList.remove('on');note('已保存到本机，点「刷新」即可重新抓取');});
 $('tcBtn').addEventListener('click',function(){try{localStorage.removeItem('zdzb_pat')}catch(e){}$('tk').value='';note('已清除本机令牌');});
+function tick(){
+if(!inWindow()){$('hint').textContent='已收盘 · 快照定格，不再抓取';return;}
+var left=Math.max(0,next-Date.now()),m=Math.floor(left/60000),s=Math.floor(left%60000/1000);
+$('hint').textContent=('0'+m).slice(-2)+':'+('0'+s).slice(-2)+' 后自动刷新';
+if(left<=0&&!busy){next=Date.now()+MS;load(false);}
+}
 updateStatus();setInterval(updateStatus,10000);
-load(false);
-setInterval(function(){if(inWindow()&&!busy)load(false)},300000);
+load(false);next=Date.now()+MS;tick();setInterval(tick,1000);
 </script>
 </body>
 </html>

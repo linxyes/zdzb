@@ -2,8 +2,8 @@ name: 更新涨跌炸板快照
 
 on:
   schedule:
-    # 北京 周一~周五 08:00-15:55 每 5 分钟唤醒（UTC 00:00-07:55）
-    - cron: '*/5 0-7 * * 1-5'
+    # 北京 周一~周五 09:00-15:55 每 5 分钟唤醒（UTC 01:00-07:55）
+    - cron: '*/5 1-7 * * 1-5'
   # 盘中手动抓取：页面刷新按钮触发
   workflow_dispatch:
 
@@ -32,12 +32,12 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          # 只在北京工作日 08:00-15:55 抓取，收盘后快照定格在 15:55
+          # 只在北京工作日 09:00-15:55 抓取，收盘后快照定格在 15:55
           in_window() {
             local dow hm
             dow=$(TZ=Asia/Shanghai date +%u)
             hm=$((10#$(TZ=Asia/Shanghai date +%H%M)))
-            [ "$dow" -le 5 ] && [ "$hm" -ge 800 ] && [ "$hm" -le 1555 ]
+            [ "$dow" -le 5 ] && [ "$hm" -ge 900 ] && [ "$hm" -le 1555 ]
           }
           fetch_once() {
             if python3 fetch_zdzb.py zdzb_latest.json; then
