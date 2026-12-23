@@ -4,7 +4,7 @@ on:
   schedule:
     # 北京 周一~周五 09:00-15:55 每 5 分钟唤醒（UTC 01:00-07:55）
     - cron: '*/5 1-7 * * 1-5'
-  # 盘中手动抓取：页面刷新按钮触发
+  # 手动抓取：页面刷新按钮触发，不受交易时段限制
   workflow_dispatch:
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          # 只在北京工作日 09:00-15:55 抓取，收盘后快照定格在 15:55
+          # 定时抓取只在北京工作日 09:00-15:55；收盘后快照定格在 15:55（手动触发不受此限制）
           in_window() {
             local dow hm
             dow=$(TZ=Asia/Shanghai date +%u)
@@ -51,9 +51,9 @@ jobs:
               echo "抓取失败，保留旧快照"
             fi
           }
-          # 手动触发：盘中抓一次即结束；非交易时段不抓，快照保持定格
+          # 手动触发：随时抓一次即结束，不受交易时段限制
           if [ "$EVENT" = "workflow_dispatch" ]; then
-            if in_window; then fetch_once; else echo "非交易时段，快照保持定格"; fi
+            fetch_once
             exit 0
           fi
           END=$(( $(date +%s) + 3300 ))
