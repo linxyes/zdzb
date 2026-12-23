@@ -1,0 +1,66 @@
+name: 更新涨跌炸板快照
+
+on:
+  schedule:
+    # 北京 周一~周五 08:00-15:55 每 5 分钟唤醒（UTC 00:00-07:55）
+    - cron: '*/5 0-7 * * 1-5'
+  # 盘中手动抓取：页面刷新按钮触发
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 同一时刻只保留一个循环：新运行接管旧循环
+concurrency:
+  group: zdzb-fetch
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: 安装依赖
+        run: pip install requests
+      - name: 抓取快照
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # 只在北京工作日 08:00-15:55 抓取，收盘后快照定格在 15:55
+          in_window() {
+            local dow hm
+            dow=$(TZ=Asia/Shanghai date +%u)
+            hm=$((10#$(TZ=Asia/Shanghai date +%H%M)))
+            [ "$dow" -le 5 ] && [ "$hm" -ge 800 ] && [ "$hm" -le 1555 ]
+          }
+          fetch_once() {
+            if python3 fetch_zdzb.py zdzb_latest.json; then
+              git add zdzb_latest.json
+              if ! git diff --staged --quiet; then
+                git commit -m "chore: 更新涨跌炸板快照 $(TZ=Asia/Shanghai date +%Y%m%d%H%M)"
+                git pull --rebase origin main || git reset --hard origin/main
+                git push || git reset --hard origin/main
+              fi
+            else
+              echo "抓取失败，保留旧快照"
+            fi
+          }
+          # 手动触发：盘中抓一次即结束；非交易时段不抓，快照保持定格
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if in_window; then fetch_once; else echo "非交易时段，快照保持定格"; fi
+            exit 0
+          fi
+          END=$(( $(date +%s) + 3300 ))
+          while [ "$(date +%s)" -lt "$END" ]; do
+            in_window || { echo "已收盘，停止抓取，快照定格"; exit 0; }
+            T0=$(date +%s)
+            fetch_once
+            SLEEP=$(( 300 - ( $(date +%s) - T0 ) ))
+            [ "$SLEEP" -gt 0 ] && sleep "$SLEEP"
+          done
