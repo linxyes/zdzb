@@ -3,6 +3,7 @@
 由 GitHub Actions 定时调用，产出 zdzb_latest.json，页面只读快照。
 """
 import json, sys, time, re, datetime, os
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 
@@ -331,52 +332,110 @@ def traded_mins(now):
     return 240
 
 
-# 日内成交额累计占比经验曲线（分钟 -> 占全天%，早盘/尾盘放量的 U 型分布）
-_AMT_CURVE = ((0, 0), (5, 5.5), (15, 14), (30, 24), (60, 36), (90, 44),
-              (120, 53), (150, 63), (180, 72), (210, 82), (240, 100))
+def slot_of(m):
+    """已交易分钟 -> 5 分钟 K 线刻度"""
+    t = (9 * 60 + 30 + m) if m <= 120 else (13 * 60 + m - 120)
+    return '%02d:%02d' % (t // 60, t % 60)
 
 
-def amt_cum_ratio(m):
+# 沪深京成交额日内累计占比校准曲线（5 分钟刻度，09:35~15:00 共 48 点）
+# 来源：2026-12-14 ~ 12-24 共 9 个完整交易日，新浪 sh000001 + sz399106 + bj899050
+# 5 分钟 K 线 amount 真实成交额的中位数占比；11:30 累计占比 64.45%（旧经验值 53% 明显偏低）
+_AMT_CURVE_PCT = (
+    10.06, 15.44, 19.91, 24.13, 27.86, 31.09, 34.37, 36.98,
+    39.42, 41.40, 43.13, 45.02, 46.91, 48.46, 50.23, 52.46,
+    53.96, 55.43, 56.65, 57.69, 58.89, 60.51, 62.91, 64.45,
+    67.00, 68.51, 69.75, 71.04, 72.47, 73.55, 74.71, 75.70,
+    76.78, 78.14, 79.46, 80.42, 81.97, 83.17, 84.30, 85.37,
+    86.69, 87.91, 89.33, 90.99, 92.75, 94.84, 97.40, 100.00,
+)
+
+
+def curve_ratio(m):
     if m <= 0:
         return 0.0
     if m >= 240:
         return 100.0
-    for i in range(1, len(_AMT_CURVE)):
-        m0, r0 = _AMT_CURVE[i - 1]
-        m1, r1 = _AMT_CURVE[i]
-        if m <= m1:
-            return r0 + (r1 - r0) * (m - m0) / float(m1 - m0)
-    return 100.0
+    return _AMT_CURVE_PCT[min(47, max(0, (m - 5) // 5))]
+
+
+SINA_K_URL = ('https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_=/'
+              'CN_MarketDataService.getKLineData?symbol={}&scale=5&ma=no&datalen=400')
+
+
+def sina_minute_amt():
+    """新浪 5 分钟 K 线沪深京成交额（亿元），返回 {日期: {HHMM: 当日累计成交额}}"""
+    raw = defaultdict(float)
+    for code in ('sh000001', 'sz399106', 'bj899050'):
+        try:
+            r = requests.get(SINA_K_URL.format(code), headers=SINA_HDR, timeout=8)
+            m = re.search(r'var _=\((.*)\);?\s*$', r.text, re.S)
+            arr = json.loads(m.group(1)) if m else []
+        except Exception:
+            return None
+        for x in arr:
+            try:
+                raw[(x['day'][:10], x['day'][11:16])] += float(x.get('amount') or 0) / 1e8
+            except Exception:
+                pass
+    days = defaultdict(dict)
+    for (day, tm), v in raw.items():
+        days[day][tm] = v
+    return days if len(days) >= 2 else None
 
 
 def apply_pred(mkt, qdate, old):
-    """今日预测量能（按当前成交额与已交易分钟线性外推）及昨日全天对比"""
+    """今日预测量能：优先按昨日同期同比外推，失败则用历史成交占比校准曲线；并给出昨日全天对比"""
     prev = (old or {}).get('mkt') if isinstance(old, dict) else {}
     prev = prev if isinstance(prev, dict) else {}
     old_td = (old or {}).get('td') if isinstance(old, dict) else None
     now = datetime.datetime.now(BJ)
     today = now.strftime('%Y%m%d')
+    dash = '%s-%s-%s' % (today[:4], today[4:6], today[6:])
     hm = now.hour * 100 + now.minute
-    # 昨日全天成交额：跨交易日取旧快照记录的收盘量能
+    m = traded_mins(now)
+
+    # 昨日全天成交额：跨交易日时取旧快照记录的收盘量能
     if old_td and qdate and old_td != qdate:
         mkt['prev_amt'] = prev.get('full_amt')
     else:
         mkt['prev_amt'] = prev.get('prev_amt')
-    # 交易日 15:00 后记录全天量能，供下一交易日对比
     full = prev.get('full_amt')
     if mkt.get('amt') is not None and qdate == today and hm >= 1500:
         full = mkt['amt']
     if full is not None:
         mkt['full_amt'] = full
-    # 预测量能：按当前成交额与日内成交进度估算，收盘后等于实际
-    m = traded_mins(now)
+
+    # 昨日同期同比（与同花顺量能预测思路一致）：昨日全天 × 今日同期 / 昨日同期
+    slot = slot_of(m) if 5 <= m <= 240 else ''
+    prev_slot = prev_full = None
+    if slot:
+        days = sina_minute_amt()
+        if days:
+            pdays = [d for d in days if d < dash and len(days[d]) >= 40]
+            if pdays:
+                pd = max(pdays)
+                prev_slot = sum(v for k, v in days[pd].items() if k <= slot)
+                prev_full = round(sum(days[pd].values()), 2)
+                if prev_full:
+                    mkt['prev_amt'] = prev_full
+                if full is None:
+                    full = prev_full
+                    mkt['full_amt'] = full
+
     if qdate == today and mkt.get('amt') is not None and 5 <= m <= 240:
         if m >= 240:
             mkt['pred'] = round(mkt['amt'], 2)
+            mkt['pred_method'] = 'close'
+        elif prev_slot and prev_full:
+            mkt['pred'] = round(prev_full * mkt['amt'] / prev_slot, 2)
+            mkt['pred_method'] = 'yoy'
         else:
-            mkt['pred'] = round(mkt['amt'] * 100.0 / amt_cum_ratio(m), 2)
+            mkt['pred'] = round(mkt['amt'] * 100.0 / curve_ratio(m), 2)
+            mkt['pred_method'] = 'curve'
         if mkt.get('prev_amt'):
             mkt['pred_pct'] = round((mkt['pred'] / mkt['prev_amt'] - 1) * 100, 2)
+            mkt['pred_diff'] = round(mkt['pred'] - mkt['prev_amt'], 2)
     return mkt
 
 
