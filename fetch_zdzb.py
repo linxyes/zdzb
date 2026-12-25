@@ -103,14 +103,49 @@ def ths_realhead(code):
         return None
 
 
-def em_get(path):
-    txt = get_retry('https://push2.eastmoney.com/api/qt/' + path, HDR, retries=2, timeout=8)
+def em_get(path, retries=3, timeout=8):
+    txt = get_retry('https://push2.eastmoney.com/api/qt/' + path, HDR, retries=retries, timeout=timeout)
     if not txt:
         return None
     try:
         return json.loads(txt)
     except Exception:
         return None
+
+
+def bj_breadth():
+    """北交所全量涨跌平家数（分页统计）；任一页失败返回 None"""
+    bu = bd = bf = 0
+    btotal = 0
+    for pn in range(1, 10):
+        data = {}
+        for _ in range(3):
+            j2 = em_get('clist/get?ut=%s&pn=%d&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f3'
+                        % (EM_UT, pn, EM_FS_BJ), retries=2, timeout=8)
+            data = (j2 or {}).get('data') or {}
+            if data.get('diff'):
+                break
+            time.sleep(0.4)
+        d2 = data.get('diff') or []
+        if isinstance(d2, dict):
+            d2 = list(d2.values())
+        if not d2:
+            return None
+        btotal = max(btotal, int(data.get('total') or 0))
+        for x in d2:
+            v = x.get('f3')
+            if not isinstance(v, (int, float)):
+                continue
+            if v > 0:
+                bu += 1
+            elif v < 0:
+                bd += 1
+            else:
+                bf += 1
+        if len(d2) < 100 or (btotal and pn * 100 >= btotal):
+            break
+        time.sleep(0.2)
+    return (bu, bd, bf) if bu + bd + bf >= 50 else None
 
 
 def em_breadth():
@@ -130,32 +165,9 @@ def em_breadth():
     if up + dn < 1000:
         return None
     scope = '沪深'
-    bu = bd = bf = btotal = 0
-    for pn in range(1, 6):
-        j2 = em_get('clist/get?ut=%s&pn=%d&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f3'
-                    % (EM_UT, pn, EM_FS_BJ))
-        data = (j2 or {}).get('data') or {}
-        d2 = data.get('diff') or []
-        if isinstance(d2, dict):
-            d2 = list(d2.values())
-        if not d2:
-            break
-        btotal = max(btotal, int(data.get('total') or 0))
-        for x in d2:
-            v = x.get('f3')
-            if not isinstance(v, (int, float)):
-                continue
-            if v > 0:
-                bu += 1
-            elif v < 0:
-                bd += 1
-            else:
-                bf += 1
-        if len(d2) < 100 or (btotal and pn * 100 >= btotal):
-            break
-        time.sleep(0.3)
-    if bu + bd + bf >= 50:
-        up, dn, fl, scope = up + bu, dn + bd, fl + bf, '全市场'
+    bj = bj_breadth() or bj_breadth()
+    if bj:
+        up, dn, fl, scope = up + bj[0], dn + bj[1], fl + bj[2], '全市场'
     return up, dn, fl, scope
 
 
@@ -224,6 +236,70 @@ def market_overview(prev=None):
     return mkt
 
 
+
+def traded_mins(now):
+    """已交易分钟数：9:30-11:30、13:00-15:00 共 240 分钟"""
+    hm = now.hour * 60 + now.minute
+    if hm < 570:
+        return 0
+    if hm <= 690:
+        return hm - 570
+    if hm < 780:
+        return 120
+    if hm <= 900:
+        return 120 + (hm - 780)
+    return 240
+
+
+# 日内成交额累计占比经验曲线（分钟 -> 占全天%，早盘/尾盘放量的 U 型分布）
+_AMT_CURVE = ((0, 0), (5, 5.5), (15, 14), (30, 24), (60, 36), (90, 44),
+              (120, 53), (150, 63), (180, 72), (210, 82), (240, 100))
+
+
+def amt_cum_ratio(m):
+    if m <= 0:
+        return 0.0
+    if m >= 240:
+        return 100.0
+    for i in range(1, len(_AMT_CURVE)):
+        m0, r0 = _AMT_CURVE[i - 1]
+        m1, r1 = _AMT_CURVE[i]
+        if m <= m1:
+            return r0 + (r1 - r0) * (m - m0) / float(m1 - m0)
+    return 100.0
+
+
+def apply_pred(mkt, qdate, old):
+    """今日预测量能（按当前成交额与已交易分钟线性外推）及昨日全天对比"""
+    prev = (old or {}).get('mkt') if isinstance(old, dict) else {}
+    prev = prev if isinstance(prev, dict) else {}
+    old_td = (old or {}).get('td') if isinstance(old, dict) else None
+    now = datetime.datetime.now(BJ)
+    today = now.strftime('%Y%m%d')
+    hm = now.hour * 100 + now.minute
+    # 昨日全天成交额：跨交易日取旧快照记录的收盘量能
+    if old_td and qdate and old_td != qdate:
+        mkt['prev_amt'] = prev.get('full_amt')
+    else:
+        mkt['prev_amt'] = prev.get('prev_amt')
+    # 交易日 15:00 后记录全天量能，供下一交易日对比
+    full = prev.get('full_amt')
+    if mkt.get('amt') is not None and qdate == today and hm >= 1500:
+        full = mkt['amt']
+    if full is not None:
+        mkt['full_amt'] = full
+    # 预测量能：按当前成交额与日内成交进度估算，收盘后等于实际
+    m = traded_mins(now)
+    if qdate == today and mkt.get('amt') is not None and 5 <= m <= 240:
+        if m >= 240:
+            mkt['pred'] = round(mkt['amt'], 2)
+        else:
+            mkt['pred'] = round(mkt['amt'] * 100.0 / amt_cum_ratio(m), 2)
+        if mkt.get('prev_amt'):
+            mkt['pred_pct'] = round((mkt['pred'] / mkt['prev_amt'] - 1) * 100, 2)
+    return mkt
+
+
 def main(out):
     t0 = time.time()
     zt, qdate = valid_zt()
@@ -234,10 +310,13 @@ def main(out):
     zb = (pool('getTopicZBPool', 'fbt:asc', qdate) or {}).get('data') or {}
     first = [x for x in (zt.get('pool') or []) if x.get('lbc') == 1]
     try:
-        prev = json.load(open(out, encoding='utf-8')).get('mkt')
+        old = json.load(open(out, encoding='utf-8'))
+        prev = old.get('mkt') if isinstance(old, dict) else None
     except Exception:
+        old = None
         prev = None
     ct, mkt = concept_top(first), market_overview(prev)
+    apply_pred(mkt, qdate, old)
     data = {
         'u': now_str(), 'td': qdate, 'mkt': mkt,
         'zt': {'tc': zt.get('tc', 0), 'qdate': zt.get('qdate', qdate), 'pool': slim(zt.get('pool'))},

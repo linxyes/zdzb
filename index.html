@@ -46,7 +46,7 @@ h1{font-size:26px;font-weight:800;letter-spacing:.5px}
 .mi .mv b.up{color:var(--up)}.mi .mv b.dn{color:var(--dn)}.mi .mv b.acc{color:var(--acc)}
 .mi .mv .sl{color:var(--bd);font-weight:400;font-size:15px}
 .mi .mv .un{font-size:13px;color:var(--mut);font-weight:600}
-.mi .ms{color:var(--mut);font-size:11.5px;margin-top:3px}
+.mi .ms{color:var(--mut);font-size:11.5px;margin-top:3px}.mi .ms.up{color:var(--up);font-weight:600;text-align:left}.mi .ms.dn{color:var(--dn);font-weight:700;text-align:left}
 /* ===== 面板 ===== */
 .panels2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;align-items:stretch}
 .inner2{display:grid;grid-template-columns:1fr 1fr;align-items:start}
@@ -218,6 +218,7 @@ footer{max-width:1500px;margin:10px auto 0;padding:0 22px;font-size:10px;color:v
     <div class="ml">沪深京成交额</div>
     <div class="mv"><b class="acc" id="mkAmt">--</b><span class="un">亿</span></div>
     <div class="ms" id="mkAmtSub">--</div>
+    <div class="ms" id="mkPred">--</div>
   </div>
 </div>
 <div class="panels2">
@@ -285,7 +286,9 @@ document.getElementById('mkUp').textContent=m.up==null?'--':m.up;
 document.getElementById('mkDn').textContent=m.down==null?'--':m.down;
 document.getElementById('mkSub').textContent=m.up==null?'数据暂缺':'平盘 '+(m.flat==null?'--':m.flat)+' 家'+(m.ut?' · 截至 '+m.ut.slice(11):'');
 document.getElementById('mkAmt').textContent=m.amt==null?'--':m.amt.toFixed(2);
-document.getElementById('mkAmtSub').textContent=(m.sh!=null||m.sz!=null||m.bj!=null)?('沪 '+(m.sh==null?'--':m.sh.toFixed(2))+' · 深 '+(m.sz==null?'--':m.sz.toFixed(2))+' · 京 '+(m.bj==null?'--':m.bj.toFixed(2))):'数据暂缺';}
+document.getElementById('mkAmtSub').textContent=(m.sh!=null||m.sz!=null||m.bj!=null)?('沪 '+(m.sh==null?'--':m.sh.toFixed(2))+' · 深 '+(m.sz==null?'--':m.sz.toFixed(2))+' · 京 '+(m.bj==null?'--':m.bj.toFixed(2))):'数据暂缺';
+var pe=document.getElementById('mkPred');
+if(pe){if(m.pred!=null){var ps='今日预测量能 '+m.pred.toFixed(2)+' 亿';if(m.pred_pct!=null){ps+='（较昨日 '+(m.pred_pct>=0?'+':'')+m.pred_pct.toFixed(2)+'%'+(m.pred_pct>=0?' 放量':' 缩量')+'）';}pe.textContent=ps;pe.className='ms'+(m.pred_pct==null?'':(m.pred_pct>=0?' up':' dn'));}else{pe.textContent='今日预测量能 开盘后更新';pe.className='ms';}}}
 function render(d){renderMkt(d.mkt);const zt=d.zt,dt=d.dt,zb=d.zb,date=d.td,md=mmdd(date);const first=zt.pool.filter(x=>x.lbc===1);const lian=zt.pool.filter(x=>x.lbc>=2).sort((a,b)=>b.lbc-a.lbc||a.fbt-b.fbt);const dtList=[...dt.pool].sort((a,b)=>b.fund-a.fund);const zbList=[...zb.pool].sort((a,b)=>b.fbt-a.fbt);const c2030=first.filter(x=>board(x.c));const c20=c2030.filter(x=>board(x.c)==='20cm').length;const c30=c2030.filter(x=>board(x.c)==='30cm').length;const mx=c2030.length?c2030.reduce((a,b)=>b.fund>a.fund?b:a):null;
 document.getElementById('tradeDay').textContent=fullDate(date);['k1dt','k2dt','k3dt'].forEach(id=>document.getElementById(id).textContent='·'+md);document.getElementById('k1a').textContent=first.length;document.getElementById('k1b').textContent=zt.tc;document.getElementById('k1sub').textContent='首板占 '+(zt.tc?Math.round(first.length/zt.tc*100):0)+'% · 连板 '+lian.length+' 家';document.getElementById('k2a').textContent=dt.tc;document.getElementById('k2b').textContent=zb.tc;document.getElementById('k2sub').textContent='封板率 '+(zt.tc+zb.tc?Math.round(zt.tc/(zt.tc+zb.tc)*100):0)+'% · 炸板 '+zb.tc+' 家';document.getElementById('k3a').textContent=c2030.length;document.getElementById('k3b').textContent=mx?fmtFund(mx.fund):'--';document.getElementById('k3sub').textContent='20cm '+c20+' · 30cm '+c30+(mx?' · 最大封单 '+mx.n:'');
 document.getElementById('lianCnt').textContent=lian.length+' 只';document.getElementById('lianBody').innerHTML=lian.length?lian.map(x=>'<tr><td><span class="lb lb'+x.lbc+'">'+x.lbc+'板</span></td><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="ind">'+esc(x.hybk)+'</td><td class="fd">'+fmtFund(x.fund)+'</td></tr>').join(''):'<tr><td colspan="6" class="empty">无连板个股</td></tr>';
