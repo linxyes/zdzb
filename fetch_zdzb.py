@@ -127,6 +127,62 @@ def em_get(path, retries=1, timeout=5):
     return None
 
 
+SINA_URL = ('https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/'
+            'Market_Center.getHQNodeData?page=%d&num=100&sort=symbol&asc=1&node=%s')
+SINA_HDR = {'User-Agent': HDR['User-Agent'], 'Referer': 'https://finance.sina.com.cn/'}
+SINA_PAGES = 60
+
+
+def _sina_page(page, node='hs_a'):
+    for _ in range(2):
+        try:
+            r = requests.get(SINA_URL % (page, node), headers=SINA_HDR, timeout=10)
+            if r.status_code == 200 and r.text.strip().startswith('['):
+                d = json.loads(r.text)
+                if isinstance(d, list):
+                    return d
+        except Exception:
+            pass
+        time.sleep(0.25)
+    return None
+
+
+def sina_breadth():
+    """新浪 A 股全量（hs_a，含北交所、不含 B 股）分页统计，口径与同花顺涨跌家数一致"""
+    first = _sina_page(1)
+    if not first:
+        return None
+    rows = list(first)
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = [ex.submit(_sina_page, p) for p in range(2, SINA_PAGES + 1)]
+        for f in as_completed(futs):
+            d = f.result()
+            if d:
+                rows.extend(d)
+    seen = {}
+    for x in rows:
+        s = x.get('symbol') if isinstance(x, dict) else None
+        if s:
+            seen[s] = x
+    if len(seen) < 4500:
+        return None
+    up = dn = fl = 0
+    for x in seen.values():
+        try:
+            p = float(x.get('changepercent') or 0)
+        except Exception:
+            continue
+        if p > 0:
+            up += 1
+        elif p < 0:
+            dn += 1
+        else:
+            fl += 1
+    if up + dn < 1000:
+        return None
+    return up, dn, fl
+
+
 def bj_breadth():
     """北交所全量涨跌平家数：腾讯行情批量统计（东财 clist 分页在 Actions 出口常被限流）"""
     try:
@@ -135,12 +191,12 @@ def bj_breadth():
     except Exception:
         return None
     bu = bd = bf = 0
-    for i in range(0, len(codes), 100):
-        q = ','.join('bj' + c for c in codes[i:i + 100])
+    for i in range(0, len(codes), 50):
+        q = ','.join('bj' + c for c in codes[i:i + 50])
         r = None
-        for _ in range(2):
+        for _ in range(3):
             try:
-                r = requests.get('https://qt.gtimg.cn/q=' + q, headers=HDR, timeout=10)
+                r = requests.get('https://qt.gtimg.cn/q=' + q, headers=HDR, timeout=15)
                 r.encoding = 'gbk'
                 if r.text.strip():
                     break
@@ -233,10 +289,15 @@ def market_overview(prev=None):
     if all(mkt[k] is not None for k in ('sh', 'sz', 'bj')):
         mkt['amt'] = round(mkt['sh'] + mkt['sz'] + mkt['bj'], 2)
 
-    b = em_breadth(prev)
+    # 优先新浪 A 股全量（纯 A 股含北交所、不含 B 股，对齐同花顺涨跌家数口径）
+    b = sina_breadth()
     if b:
-        mkt.update(up=b[0], down=b[1], flat=b[2], scope=b[3],
-                   bju=b[4], bjd=b[5], bjf=b[6])
+        mkt.update(up=b[0], down=b[1], flat=b[2], scope='全市场')
+    else:
+        b = em_breadth(prev)
+        if b:
+            mkt.update(up=b[0], down=b[1], flat=b[2], scope=b[3],
+                       bju=b[4], bjd=b[5], bjf=b[6])
     if not mkt['scope']:
         flash = get_retry('https://q.10jqka.com.cn/api.php?t=indexflash&', THS_HDR, retries=1, timeout=6)
         if flash:
@@ -246,13 +307,6 @@ def market_overview(prev=None):
                 mkt.update(up=up, down=down, flat=max(0, sum(zd.get('zdfb') or []) - up - down), scope='全市场')
             except Exception:
                 pass
-    if not mkt['scope']:
-        b = [d for d in (sh, sz) if d]
-        u = sum(int(float(d.get('38') or 0)) for d in b)
-        dn = sum(int(float(d.get('39') or 0)) for d in b)
-        tot = sum(int(float(d.get('37') or 0)) for d in b)
-        if tot:
-            mkt.update(up=u, down=dn, flat=max(0, tot - u - dn), scope='沪深')
     if mkt['up'] is None and isinstance(prev, dict) and prev.get('up') is not None:
         for k in ('up', 'down', 'flat', 'scope', 'bju', 'bjd', 'bjf'):
             if k in prev:
