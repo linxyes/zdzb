@@ -2,7 +2,7 @@
 """服务端抓取 A 股涨停/跌停/炸板快照（东财 push2ex 池，剔除 ST）及全市场涨跌家数、沪深京成交额。
 由 GitHub Actions 定时调用，产出 zdzb_latest.json，页面只读快照。
 """
-import json, sys, time, re, datetime, os
+import json, sys, time, re, datetime, os, tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
@@ -75,7 +75,7 @@ def concepts(code):
 
 
 def concept_top(first):
-    """首板个股所属概念统计 Top8（概念板块列表接口不稳定，按名称过滤）"""
+    """首板个股所属概念统计 Top8（开盘啦涨停原因不可用时的备源）"""
     cnt = {}
     codes = [x['c'] for x in first if x.get('c')][:60]
     with ThreadPoolExecutor(max_workers=12) as ex:
@@ -83,6 +83,154 @@ def concept_top(first):
         for f in as_completed(futs):
             for name in f.result():
                 cnt[name] = cnt.get(name, 0) + 1
+    return [[k, v] for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
+
+
+# ---------- 开盘啦接口（免登录移动端接口，仅低频按需调用） ----------
+KPL_URL = 'https://apphq.longhuvip.com/w1/api/index.php'
+KPL_HDR = {
+    'User-Agent': 'lhb/5.13.0.9 (com.kaipanla.www; build:0; iOS 16.6.0) Alamofire/4.9.1',
+    'Content-Type': 'application/x-www-form-urlencoded',
+}
+KPL_REASON_CACHE = os.path.join(tempfile.gettempdir(), 'kpl_zt_reason_cache.json')
+
+
+def kpl_post(params, retries=2, timeout=8):
+    body = {'PhoneOSNew': 1, 'apiv': 'w35'}
+    body.update(params)
+    for _ in range(retries):
+        try:
+            r = requests.post(KPL_URL, headers=KPL_HDR, data=body, timeout=timeout)
+            if r.status_code == 200:
+                j = r.json()
+                if str(j.get('errcode')) == '0':
+                    return j
+        except Exception:
+            pass
+        time.sleep(0.3)
+    return None
+
+
+def kpl_market():
+    """开盘啦全市场情绪：涨跌家数、涨停/跌停家数、沪深京成交额（万元）、昨日成交额、较昨日%"""
+    j = kpl_post({'c': 'MarketMood', 'a': 'MoodNumCount', 'apiv': 'w43', 'VerSion': '5.22.0.2'})
+    d = ((j or {}).get('list') or {})
+    try:
+        up, down = int(d['SZJS']), int(d['XDJS'])
+        zt, dt = int(d['ZTJS']), int(d['DTJS'])
+        amt = round(float(d['qscln']) / 1e4, 2)
+        prev_amt = round(float(d['q_zrcs']) / 1e4, 2)
+        if up + down < 1000 or amt <= 0:
+            return None
+        return {'up': up, 'down': down, 'zt': zt, 'dt': dt, 'amt': amt,
+                'prev_amt': prev_amt, 'bl': d.get('bl')}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def kpl_rise_fall():
+    """开盘啦涨跌停/炸板统计：[涨停, 跌停, 自然涨停, 曾跌停, 炸板率, 炸板, 日期]"""
+    j = kpl_post({'c': 'HomeDingPan', 'a': 'RiseFallAnalysis', 'apiv': 'w43',
+                  'PhoneOSNew': 1, 'VerSion': '5.22.0.2'})
+    info = ((j or {}).get('info') or [None])[0]
+    if not isinstance(info, list) or len(info) < 7:
+        return None
+    try:
+        return {'zt': int(info[0]), 'dt': int(info[1]), 'zb': int(info[5]),
+                'zbl': float(info[4]), 'day': str(info[6])}
+    except (TypeError, ValueError):
+        return None
+
+
+def kpl_capacity():
+    """开盘啦官方分钟级预测量能曲线，取不超过当前分钟的最后一条 yclnstr"""
+    j = kpl_post({'c': 'HomeDingPan', 'a': 'MarketCapacity', 'apiv': 'w31',
+                  'PhoneOSNew': 2, 'VerSion': '5.12.0.1', 'Type': 0})
+    trends = (((j or {}).get('info') or {}).get('trends') or [])
+    if not isinstance(trends, list) or not trends:
+        return None
+    now = datetime.datetime.now(BJ)
+    hm = now.hour * 100 + now.minute
+    row = None
+    for x in trends:
+        try:
+            t = int(str(x[0]).replace(':', ''))
+        except (IndexError, TypeError, ValueError):
+            continue
+        if t <= hm or hm >= 1500:
+            row = x
+        else:
+            break
+    if not row or len(row) < 6:
+        return None
+    m = re.search(r'(\d+(?:\.\d+)?)亿\(([+-]?[\d.]+)%,(增量|缩量)(\d+(?:\.\d+)?)亿\)', str(row[5]))
+    if not m:
+        return None
+    return {'slot': str(row[0]), 'pred': float(m.group(1)), 'pct': float(m.group(2)),
+            'diff': float(m.group(4)) * (1 if m.group(3) == '增量' else -1)}
+
+
+def kpl_zt_reason(code, td):
+    """单股涨停原因 ZTReason，按交易日+代码缓存，避免盘中每 5 分钟重复请求"""
+    global _KPL_REASON_MEM
+    if _KPL_REASON_MEM.get('td') != td:
+        _KPL_REASON_MEM = {'td': td, 'r': {}}
+        try:
+            disk = json.load(open(KPL_REASON_CACHE, encoding='utf-8'))
+            if isinstance(disk, dict) and disk.get('td') == td and isinstance(disk.get('r'), dict):
+                _KPL_REASON_MEM['r'] = disk['r']
+        except Exception:
+            pass
+    cache = _KPL_REASON_MEM['r']
+    if code in cache:
+        return cache[code]
+    j = kpl_post({'c': 'StockL2Data', 'a': 'GetStockPanKou', 'StockID': code})
+    reason = ((j or {}).get('ZTReason') or '')
+    if reason:
+        cache[code] = reason
+        try:
+            with open(KPL_REASON_CACHE, 'w', encoding='utf-8') as f:
+                json.dump({'td': td, 'r': cache}, f, ensure_ascii=False, separators=(',', ':'))
+        except Exception:
+            pass
+    return reason
+
+
+_KPL_REASON_MEM = {'td': '', 'r': {}}
+
+
+def zt_reason_tags(reason):
+    """从 ZTReason 首段提取原因标签，如「机器人概念；…」→ 机器人概念，「量子科技+金融科技；…」→ 两个标签"""
+    head = re.split(r'[；;\n\r]', reason or '', maxsplit=1)[0].strip()
+    if not head or len(head) > 80:
+        return []
+    out = []
+    for t in re.split(r'[+＋、,，/／]', head):
+        t = t.strip(' 　*·-:：')
+        if 2 <= len(t) <= 12 and not re.search(r'\d{4}年|公告|互动易|投资者', t):
+            out.append(t)
+    return out
+
+
+def reason_top(pool, td):
+    """按开盘啦涨停原因标签聚合涨停股，返回 [[标签, 家数], ...] Top8；失败返回 None"""
+    codes = [x['c'] for x in (pool or []) if x.get('c')][:120]
+    if not codes:
+        return None
+    cnt, ok = {}, 0
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = [ex.submit(kpl_zt_reason, c, td) for c in codes]
+        for f in as_completed(futs):
+            try:
+                r = f.result()
+            except Exception:
+                r = ''
+            if r:
+                ok += 1
+            for tag in zt_reason_tags(r):
+                cnt[tag] = cnt.get(tag, 0) + 1
+    if ok < max(1, len(codes) // 3) or not cnt:
+        return None
     return [[k, v] for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
 
 
@@ -253,11 +401,30 @@ def em_breadth(prev=None):
 
 
 def market_overview(prev=None):
-    """全市场涨跌家数（东财沪深指数 + 北交所列表，同花顺兜底）+ 沪深京成交额（同花顺沪深 + 腾讯北证50）"""
+    """全市场涨跌家数、成交额、涨停/跌停/炸板统计与预测量能：开盘啦主源，同花顺/新浪/腾讯备源"""
     mkt = {'up': None, 'down': None, 'flat': None, 'scope': '',
            'amt': None, 'sh': None, 'sz': None, 'bj': None, 'ut': '',
-           'bju': None, 'bjd': None, 'bjf': None}
+           'bju': None, 'bjd': None, 'bjf': None,
+           'kpl_zt': None, 'kpl_dt': None, 'kpl_zb': None, 'kpl_cap': None}
     num = lambda d, k: float(d[k]) if d and d.get(k) not in (None, '') else None
+
+    km = kpl_market()
+    rf = kpl_rise_fall()
+    cap = kpl_capacity()
+    kpl_ok = False
+    if km:
+        total = None
+        if isinstance(prev, dict) and prev.get('up') is not None and prev.get('down') is not None:
+            total = int(prev['up']) + int(prev['down']) + int(prev.get('flat') or 0)
+        flat = max(0, total - km['up'] - km['down']) if total else None
+        mkt.update(up=km['up'], down=km['down'], flat=flat, amt=km['amt'],
+                   prev_amt=km['prev_amt'], scope='全市场',
+                   ut=datetime.datetime.now(BJ).strftime('%Y-%m-%d %H:%M'))
+        if rf:
+            mkt['kpl_zt'], mkt['kpl_dt'], mkt['kpl_zb'] = rf['zt'], rf['dt'], rf['zb']
+        if cap:
+            mkt['kpl_cap'] = cap
+        kpl_ok = True
 
     sh, sz = ths_realhead('hs_1A0001'), ths_realhead('hs_399001')
     a_sh, a_sz = num(sh, '19'), num(sz, '19')
@@ -287,18 +454,19 @@ def market_overview(prev=None):
             except Exception:
                 pass
 
-    if all(mkt[k] is not None for k in ('sh', 'sz', 'bj')):
+    if not kpl_ok and all(mkt[k] is not None for k in ('sh', 'sz', 'bj')):
         mkt['amt'] = round(mkt['sh'] + mkt['sz'] + mkt['bj'], 2)
 
-    # 优先新浪 A 股全量（纯 A 股含北交所、不含 B 股，对齐同花顺涨跌家数口径）
-    b = sina_breadth()
-    if b:
-        mkt.update(up=b[0], down=b[1], flat=b[2], scope='全市场')
-    else:
-        b = em_breadth(prev)
+    if not kpl_ok:
+        # 备源：优先新浪 A 股全量（纯 A 股含北交所、不含 B 股）
+        b = sina_breadth()
         if b:
-            mkt.update(up=b[0], down=b[1], flat=b[2], scope=b[3],
-                       bju=b[4], bjd=b[5], bjf=b[6])
+            mkt.update(up=b[0], down=b[1], flat=b[2], scope='全市场')
+        else:
+            b = em_breadth(prev)
+            if b:
+                mkt.update(up=b[0], down=b[1], flat=b[2], scope=b[3],
+                           bju=b[4], bjd=b[5], bjf=b[6])
     if not mkt['scope']:
         flash = get_retry('https://q.10jqka.com.cn/api.php?t=indexflash&', THS_HDR, retries=1, timeout=6)
         if flash:
@@ -457,16 +625,27 @@ def apply_pred(mkt, qdate, old):
     hm = now.hour * 100 + now.minute
     m = traded_mins(now)
 
-    # 昨日全天成交额：跨交易日时取旧快照记录的收盘量能
-    if old_td and qdate and old_td != qdate:
-        mkt['prev_amt'] = prev.get('full_amt')
-    else:
-        mkt['prev_amt'] = prev.get('prev_amt')
+    # 昨日全天成交额：开盘啦直接给出昨额，否则跨交易日取旧快照收盘量能
+    if mkt.get('prev_amt') is None:
+        if old_td and qdate and old_td != qdate:
+            mkt['prev_amt'] = prev.get('full_amt')
+        else:
+            mkt['prev_amt'] = prev.get('prev_amt')
     full = prev.get('full_amt')
     if mkt.get('amt') is not None and qdate == today and hm >= 1500:
         full = mkt['amt']
     if full is not None:
         mkt['full_amt'] = full
+
+    # 盘中优先使用开盘啦官方分钟级预测量能（与 App 展示一致）；收盘后取实际全天成交额
+    cap = mkt.pop('kpl_cap', None)
+    if cap and qdate == today and 5 <= m < 240:
+        mkt['pred'] = cap['pred']
+        mkt['pred_pct'] = cap['pct']
+        mkt['pred_diff'] = cap['diff']
+        mkt['pred_method'] = 'kpl'
+        mkt['pred_slot'] = cap['slot']
+        return mkt
 
     # 拉取新浪 5 分钟数据：补全昨日全天成交额 + 提供历史形态与今日分时
     days = None
@@ -587,6 +766,7 @@ def sync_archive(data, archive_path, quotes=None):
         'dt': [[x['c'], x['n'], x.get('lbt'), x.get('fund'), x.get('hybk', ''), x.get('zdp')] for x in dt],
         'zb': [[x['c'], x['n'], x.get('fbt'), x.get('hybk', ''), x.get('zbc'), x.get('zdp')] for x in zb],
         'concept': data.get('concept_top') or [],
+        'ct_src': 'kpl' if data.get('concept_src') == 'kpl' else 'em',
         'up': mkt.get('up'), 'down': mkt.get('down'), 'flat': mkt.get('flat'),
         'amt': mkt.get('amt'), 'sh': mkt.get('sh'), 'sz': mkt.get('sz'), 'bj': mkt.get('bj'),
         'scope': mkt.get('scope'), 'ut': mkt.get('ut'),
@@ -594,8 +774,8 @@ def sync_archive(data, archive_path, quotes=None):
         'dt_tc': (data.get('dt') or {}).get('tc', len(dt)),
         'zb_tc': (data.get('zb') or {}).get('tc', len(zb)),
     }
-    days = sorted(k for k in arc if len(k) == 8 and k.isdigit())
-    prev = days[-1] if days and days[-1] < td else None
+    days = sorted(k for k in arc if len(k) == 8 and k.isdigit() and k < td)
+    prev = days[-1] if days else None
     if prev:
         p = arc[prev]
         pcodes = [x[0] for x in p.get('zt', [])]
@@ -612,7 +792,8 @@ def sync_archive(data, archive_path, quotes=None):
         pname = ptop[0][0] if ptop else ''
         ctop = (data.get('concept_top') or [])[:3]
         cnames = [x[0] for x in ctop]
-        keep = pname and pname in cnames
+        same_src = (p.get('ct_src') or 'em') == entry['ct_src']
+        keep = (pname in cnames) if (same_src and pname) else None
         entry['prev_perf'] = {
             'date': prev, 'total': len(pcodes), 'adv': adv,
             'adv_rate': round(adv / len(pcodes) * 100, 1) if pcodes else None,
@@ -620,7 +801,7 @@ def sync_archive(data, archive_path, quotes=None):
             'prev_top': pname, 'top_kept': keep,
         }
         if pcodes:
-            lead = ('昨日最强方向「%s」今日%s' % (pname, '延续' if keep else '退潮')) if pname else ''
+            lead = ('昨日最强方向「%s」今日%s' % (pname, '延续' if keep else '退潮')) if keep is not None and pname else ''
             parts = ['昨日涨停 %d 只，今日晋级 %d 只（%s%%）' % (len(pcodes), adv, entry['prev_perf']['adv_rate'])]
             if avg is not None:
                 parts.append('平均涨幅 %+.2f%%' % avg)
@@ -662,22 +843,30 @@ def main(out):
     except Exception:
         old = None
         prev = None
-    ct, mkt = concept_top(first), market_overview(prev)
+    mkt = market_overview(prev)
+    zt_tc = mkt.pop('kpl_zt', None) or zt.get('tc', 0)
+    dt_tc = mkt.pop('kpl_dt', None) or dt.get('tc', 0)
+    zb_tc = mkt.pop('kpl_zb', None) or zb.get('tc', 0)
+    ct = reason_top(zt.get('pool'), qdate)
+    ct_src = 'kpl' if ct else 'em'
+    if not ct:
+        ct = concept_top(first)
     apply_pred(mkt, qdate, old)
     data = {
         'u': now_str(), 'td': qdate, 'mkt': mkt,
-        'zt': {'tc': zt.get('tc', 0), 'qdate': zt.get('qdate', qdate), 'pool': slim(zt.get('pool'))},
-        'dt': {'tc': dt.get('tc', 0), 'pool': slim(dt.get('pool'))},
-        'zb': {'tc': zb.get('tc', 0), 'pool': slim(zb.get('pool'))},
-        'concept_top': ct,
+        'zt': {'tc': zt_tc, 'qdate': zt.get('qdate', qdate), 'pool': slim(zt.get('pool'))},
+        'dt': {'tc': dt_tc, 'pool': slim(dt.get('pool'))},
+        'zb': {'tc': zb_tc, 'pool': slim(zb.get('pool'))},
+        'concept_top': ct, 'concept_src': ct_src,
     }
     with open(out, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     sync_archive(data, os.path.join(os.path.dirname(os.path.abspath(out)), 'archive.json'))
     print('saved', out, '%.1fs' % (time.time() - t0),
           'u', data['u'], 'td', qdate, 'zt', data['zt']['tc'],
-          'dt', data['dt']['tc'], 'zb', data['zb']['tc'], '概念Top', len(ct),
-          '涨跌', mkt['up'], mkt['down'], mkt['scope'], '成交', mkt['amt'])
+          'dt', data['dt']['tc'], 'zb', data['zb']['tc'], '涨停原因Top', len(ct),
+          '涨跌', mkt['up'], mkt['down'], mkt['scope'], '成交', mkt['amt'],
+          '预测', mkt.get('pred'), mkt.get('pred_method'))
     return True
 
 
