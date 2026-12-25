@@ -69,7 +69,7 @@ tr:nth-child(even) td{background:rgba(255,255,255,.015)}
 .code{color:var(--mut);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 .tm{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#b9c4d8;font-size:12px}
 .fd{text-align:right;color:var(--acc2);font-weight:600}
-.ind{color:var(--mut)}
+.ind{color:var(--mut)}.rn{font-style:normal;color:var(--mut);opacity:.72;margin-left:2px;font-size:.92em}
 .dn{color:var(--dn);font-weight:700;text-align:right}
 .up{color:var(--up);font-weight:600;text-align:right}
 .zbc{color:var(--acc);font-weight:700;text-align:center}
@@ -227,7 +227,7 @@ footer{max-width:1500px;margin:10px auto 0;padding:0 22px;font-size:10px;color:v
   <div class="panel">
     <div class="ph"><h2>连板股票</h2><span class="cnt" id="lianCnt">--</span></div>
     <div class="tw"><table class="t-lian">
-      <thead><tr><th>连板</th><th>名称</th><th>代码</th><th>首封</th><th>行业</th><th style="text-align:right">封单</th></tr></thead>
+      <thead><tr><th>连板</th><th>名称</th><th>代码</th><th>首封</th><th>涨停原因</th><th style="text-align:right">封单</th></tr></thead>
       <tbody id="lianBody"></tbody>
     </table></div>
   </div>
@@ -245,11 +245,11 @@ footer{max-width:1500px;margin:10px auto 0;padding:0 22px;font-size:10px;color:v
   <div class="phant concept" id="conceptTop"><span class="tt">涨停原因Top：</span><span class="it">加载中…</span></div>
   <div class="inner2">
     <div class="tw"><table class="t-fb">
-      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:right">封单</th><th>行业</th></tr></thead>
+      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:right">封单</th><th>涨停原因</th></tr></thead>
       <tbody id="fbBody1"></tbody>
     </table></div>
     <div class="tw"><table class="t-fb">
-      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:right">封单</th><th>行业</th></tr></thead>
+      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:right">封单</th><th>涨停原因</th></tr></thead>
       <tbody id="fbBody2"></tbody>
     </table></div>
   </div>
@@ -258,11 +258,11 @@ footer{max-width:1500px;margin:10px auto 0;padding:0 22px;font-size:10px;color:v
   <div class="ph"><h2>炸板列表</h2><span class="cnt" id="zbCnt">--</span></div>
   <div class="inner2">
     <div class="tw"><table class="t-zb">
-      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:center">炸板</th><th style="text-align:right">涨跌幅</th><th>行业</th></tr></thead>
+      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:center">炸板</th><th style="text-align:right">涨跌幅</th><th>炸板原因</th></tr></thead>
       <tbody id="zbBody1"></tbody>
     </table></div>
     <div class="tw"><table class="t-zb">
-      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:center">炸板</th><th style="text-align:right">涨跌幅</th><th>行业</th></tr></thead>
+      <thead><tr><th>名称</th><th>代码</th><th>封板时间</th><th style="text-align:center">炸板</th><th style="text-align:right">涨跌幅</th><th>炸板原因</th></tr></thead>
       <tbody id="zbBody2"></tbody>
     </table></div>
   </div>
@@ -294,12 +294,12 @@ $('mkAmt').textContent=m.amt==null?'--':m.amt.toFixed(2);
 $('mkAmtSub').textContent=(m.sh!=null||m.sz!=null||m.bj!=null)?('沪 '+(m.sh==null?'--':m.sh.toFixed(2))+' · 深 '+(m.sz==null?'--':m.sz.toFixed(2))+' · 京 '+(m.bj==null?'--':m.bj.toFixed(2))):'数据暂缺';
 var pe=$('mkPred');
 if(pe){if(m.pred!=null){var v0=m.pred.toFixed(0)+' 亿';var pct=m.pred_pct!=null?m.pred_pct.toFixed(2)+'%':'';var dif=m.pred_diff!=null?(m.pred_diff>=0?'增量 ':'缩量 ')+Math.abs(m.pred_diff).toFixed(0)+' 亿':(m.pred_pct!=null?(m.pred_pct>=0?'放量':'缩量'):'');var ex=[pct,dif].filter(Boolean).join(' , ');var cls=m.pred_pct==null?'':(m.pred_pct>=0?'pu':'pd');pe.className='ms';pe.innerHTML='预测量能<span class="'+cls+'">'+v0+(ex?' ( '+ex+' )':'')+'</span>';var nt='';if(m.pred_method==='kpl'){nt='开盘啦官方预测量能'+(m.pred_slot?' · 截至 '+m.pred_slot:'');}else if(m.pred_anchor!=null){nt='早盘前 1 小时锚定 '+m.pred_anchor.toFixed(0)+' 亿 · 实时形态 '+m.pred_shape.toFixed(0)+' 亿'+(m.pred_w!=null?' · 锚定权重 '+Math.round(m.pred_w*100)+'%':'');}else if(m.pred_shape!=null){nt='按历史分时形态外推 · 基准 '+m.pred_shape.toFixed(0)+' 亿';}pe.title=nt;}else{pe.textContent='预测量能 开盘后更新';pe.className='ms';pe.title='';}}}
-function render(d){renderMkt(d.mkt);const zt=d.zt,dt=d.dt,zb=d.zb,date=d.td,md=mmdd(date);const first=zt.pool.filter(x=>x.lbc===1);const lian=zt.pool.filter(x=>x.lbc>=2).sort((a,b)=>b.lbc-a.lbc||a.fbt-b.fbt);const dtList=[...dt.pool].sort((a,b)=>b.fund-a.fund);const zbList=[...zb.pool].sort((a,b)=>b.fbt-a.fbt);const c2030=first.filter(x=>board(x.c));const c20=c2030.filter(x=>board(x.c)==='20cm').length;const c30=c2030.filter(x=>board(x.c)==='30cm').length;const mx=c2030.length?c2030.reduce((a,b)=>b.fund>a.fund?b:a):null;
+function render(d){renderMkt(d.mkt);const zt=d.zt,dt=d.dt,zb=d.zb,date=d.td,md=mmdd(date);const rc={};zt.pool.forEach(x=>{if(x.hybk)rc[x.hybk]=(rc[x.hybk]||0)+1});const zc={};zb.pool.forEach(x=>String(x.hybk||'').split('、').forEach(t=>{t=t.trim();if(t)zc[t]=(zc[t]||0)+1}));const R=x=>x.hybk?esc(x.hybk)+(rc[x.hybk]?'<i class="rn">('+rc[x.hybk]+')</i>':''):'';const ZR=x=>x.hybk?String(x.hybk).split('、').map(t=>t.trim()).filter(Boolean).map(t=>esc(t)+(zc[t]?'<i class="rn">('+zc[t]+')</i>':'')).join('、'):'';const first=zt.pool.filter(x=>x.lbc===1);const lian=zt.pool.filter(x=>x.lbc>=2).sort((a,b)=>b.lbc-a.lbc||a.fbt-b.fbt);const dtList=[...dt.pool].sort((a,b)=>b.fund-a.fund);const zbList=[...zb.pool].sort((a,b)=>b.fbt-a.fbt);const c2030=first.filter(x=>board(x.c));const c20=c2030.filter(x=>board(x.c)==='20cm').length;const c30=c2030.filter(x=>board(x.c)==='30cm').length;const mx=c2030.length?c2030.reduce((a,b)=>b.fund>a.fund?b:a):null;
 $('tradeDay').textContent=fullDate(date);['k1dt','k2dt','k3dt'].forEach(id=>document.getElementById(id).textContent='·'+md);$('k1a').textContent=first.length;$('k1b').textContent=zt.tc;$('k1sub').textContent='首板占 '+(zt.tc?Math.round(first.length/zt.tc*100):0)+'% · 连板 '+lian.length+' 家';$('k2a').textContent=dt.tc;$('k2b').textContent=zb.tc;$('k2sub').textContent='封板率 '+(zt.tc+zb.tc?Math.round(zt.tc/(zt.tc+zb.tc)*100):0)+'% · 炸板 '+zb.tc+' 家';$('k3a').textContent=c2030.length;$('k3b').textContent=mx?fmtFund(mx.fund):'--';$('k3sub').textContent='20cm '+c20+' · 30cm '+c30+(mx?' · 最大封单 '+mx.n:'');
-$('lianCnt').textContent=lian.length+' 只';$('lianBody').innerHTML=lian.length?lian.map(x=>'<tr><td><span class="lb lb'+x.lbc+'">'+x.lbc+'板</span></td><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="ind">'+esc(x.hybk)+'</td><td class="fd">'+fmtFund(x.fund)+'</td></tr>').join(''):'<tr><td colspan="6" class="empty">无连板个股</td></tr>';
+$('lianCnt').textContent=lian.length+' 只';$('lianBody').innerHTML=lian.length?lian.map(x=>'<tr><td><span class="lb lb'+x.lbc+'">'+x.lbc+'板</span></td><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="ind">'+R(x)+'</td><td class="fd">'+fmtFund(x.fund)+'</td></tr>').join(''):'<tr><td colspan="6" class="empty">无连板个股</td></tr>';
 $('dtCnt').textContent=dt.tc+' 只 · 封单降序';$('dtBody').innerHTML=dtList.length?dtList.map(x=>'<tr><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.lbt)+'</td><td class="ind">'+esc(x.hybk)+'</td><td class="fd">'+fmtFund(x.fund)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty">无跌停个股</td></tr>';
-const fb=[...first].sort((a,b)=>b.fbt-a.fbt);const cnt={};fb.forEach(x=>cnt[x.hybk]=(cnt[x.hybk]||0)+1);const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,5);$('fbCnt').textContent=fb.length+' 只 · 封板时间降序 · 双列';$('indTop').innerHTML='<span class="tt">行业Top：</span>'+top.map(([k,v])=>'<span class="it">'+esc(k)+' <b>'+v+'</b></span>').join('');const fbRows=fb.map(x=>{const b=board(x.c);const tag=b?'<span class="bt'+(b==='30cm'?' c30':'')+'">'+b+'</span>':'';return '<tr><td class="nm">'+esc(x.n)+tag+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="fd">'+fmtFund(x.fund)+'</td><td class="ind">'+esc(x.hybk)+'</td></tr>'});const fmid=Math.ceil(fbRows.length/2);$('fbBody1').innerHTML=fbRows.slice(0,fmid).join('')||'<tr><td colspan="5" class="empty">无首板个股</td></tr>';$('fbBody2').innerHTML=fbRows.slice(fmid).join('');$('conceptTop').innerHTML='<span class="tt">涨停原因Top：</span>'+((d.concept_top||[]).length?(d.concept_top||[]).map(function(x){return '<span class="it">'+esc(x[0])+' <b>'+x[1]+'</b></span>'}).join(''):'<span class="it">暂无概念数据</span>');
-$('zbCnt').textContent=zb.tc+' 只 · 封板时间降序 · 双列';const zbRows=zbList.map(x=>{const z=(x.zdp>0?'+':'')+x.zdp.toFixed(2)+'%';return '<tr><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="zbc">'+(x.zbc||0)+'</td><td class="'+(x.zdp>=0?'up':'dn')+'">'+z+'</td><td class="ind">'+esc(x.hybk)+'</td></tr>'});const zmid=Math.ceil(zbRows.length/2);$('zbBody1').innerHTML=zbRows.slice(0,zmid).join('')||'<tr><td colspan="6" class="empty">无炸板个股</td></tr>';$('zbBody2').innerHTML=zbRows.slice(zmid).join('')}
+const fb=[...first].sort((a,b)=>b.fbt-a.fbt);const cnt={};fb.forEach(x=>cnt[x.hybk]=(cnt[x.hybk]||0)+1);const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,5);$('fbCnt').textContent=fb.length+' 只 · 封板时间降序 · 双列';$('indTop').innerHTML='<span class="tt">首板原因Top：</span>'+top.map(([k,v])=>'<span class="it">'+esc(k)+' <b>'+v+'</b></span>').join('');const fbRows=fb.map(x=>{const b=board(x.c);const tag=b?'<span class="bt'+(b==='30cm'?' c30':'')+'">'+b+'</span>':'';return '<tr><td class="nm">'+esc(x.n)+tag+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="fd">'+fmtFund(x.fund)+'</td><td class="ind">'+R(x)+'</td></tr>'});const fmid=Math.ceil(fbRows.length/2);$('fbBody1').innerHTML=fbRows.slice(0,fmid).join('')||'<tr><td colspan="5" class="empty">无首板个股</td></tr>';$('fbBody2').innerHTML=fbRows.slice(fmid).join('');$('conceptTop').innerHTML='<span class="tt">涨停原因Top：</span>'+((d.concept_top||[]).length?(d.concept_top||[]).map(function(x){return '<span class="it">'+esc(x[0])+' <b>'+x[1]+'</b></span>'}).join(''):'<span class="it">暂无概念数据</span>');
+$('zbCnt').textContent=zb.tc+' 只 · 封板时间降序 · 双列';const zbRows=zbList.map(x=>{const z=(x.zdp>0?'+':'')+x.zdp.toFixed(2)+'%';return '<tr><td class="nm">'+esc(x.n)+'</td><td class="code">'+esc(x.c)+'</td><td class="tm">'+fmtTime(x.fbt)+'</td><td class="zbc">'+(x.zbc||0)+'</td><td class="'+(x.zdp>=0?'up':'dn')+'">'+z+'</td><td class="ind">'+ZR(x)+'</td></tr>'});const zmid=Math.ceil(zbRows.length/2);$('zbBody1').innerHTML=zbRows.slice(0,zmid).join('')||'<tr><td colspan="6" class="empty">无炸板个股</td></tr>';$('zbBody2').innerHTML=zbRows.slice(zmid).join('')}
 
 var ARC=null,LAST=null;
 function renderReview(arc,d){
