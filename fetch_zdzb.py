@@ -385,13 +385,14 @@ def sina_minute_amt():
 
 
 CURVE_N_HIST = 10         # 历史形态窗口：最近 N 个完整交易日
-FLOW_WINS = (6, 8, 12)    # 近期量能窗口：最近 30 / 40 / 60 分钟（5 分钟 K 线根数）
-FLOW_W = 0.85             # 趋势（近期量能强度）权重，其余 0.15 给历史形态基准
+ANCHOR_BARS = 12          # 早盘锚：开盘前 1 小时（12 根 5 分钟 K 线）
+ANCHOR_W0 = 0.95          # 上午早盘锚权重
+ANCHOR_W1 = 0.25          # 尾盘早盘锚权重下限（其余交给实时形态）
 
 
-def minute_curve(days, dash, n_hist=CURVE_N_HIST):
+def minute_curve(days, dash, n_hist=CURVE_N_HIST, now_hm=None):
     """返回 (hist, today, n)：hist 为最近 n_hist 个完整交易日各 5 分钟刻度的平均成交额，
-    today 为今日各刻度成交额，n 为今日最后一根已出 K 线的下标；数据不足返回 None。"""
+    today 为今日各刻度成交额，n 为今日最后一根已出 K 线的下标（now_hm 给出时丢弃尚未走完的 K 线）；数据不足返回 None。"""
     full = [d for d in sorted(days) if d < dash and len(days[d]) >= 48]
     if not full:
         return None
@@ -412,29 +413,40 @@ def minute_curve(days, dash, n_hist=CURVE_N_HIST):
             n = i
     if n < 0:
         return None
+    if now_hm is not None:
+        # 新浪 5 分钟 K 线以结束时刻标记，丢弃当前尚未走完的那一根（避免半根量造成预测抖动）
+        while n >= 0:
+            hh, mm = slots[n].split(':')
+            if now_hm >= int(hh) * 60 + int(mm):
+                break
+            n -= 1
+        if n < 0:
+            return None
     today = [float(cur[i]) if i <= n and cur[i] is not None else 0.0 for i in range(len(slots))]
     return hist, today, n
 
 
-def flow_pred(hist, v, n):
-    """近期量能强度外推：最近 30/40/60 分钟成交额 ÷ 历史同段占全天比例，多窗口取均值。
-    反映当日盘中量能的扩张/萎缩趋势（开盘啦等盘中预测同思路）。"""
-    tot = sum(hist)
-    if tot <= 0 or n < 0:
-        return None
-    ps = []
-    for K in FLOW_WINS:
-        if n + 1 < K:
-            continue
-        sm = sum(hist[n + 1 - K:n + 1])
-        if sm <= 0:
-            continue
-        ps.append(sum(v[n + 1 - K:n + 1]) * tot / sm)
-    return sum(ps) / len(ps) if ps else None
+def anchor_weight(n, slot):
+    """早盘锚权重：10:30 前不满 1 小时用历史形态；10:30-11:30 锚定 0.95；午后随时间线性降到 0.25，
+    让预测在保留「早盘定全天」主基调的同时逐步吸收下午真实量能。"""
+    if n < ANCHOR_BARS - 1:
+        return 0.0
+    hh, mm = slot.split(':')
+    hm = int(hh) * 60 + int(mm)
+    if hm <= 690:
+        return ANCHOR_W0
+    w = ANCHOR_W0 - (ANCHOR_W0 - ANCHOR_W1) * (hm - 690) / 210.0
+    return max(ANCHOR_W1, w)
+
+
+def bar_mins(n):
+    """分时下标 -> 该 K 线结束时刻对应的交易分钟数（9:30 起算）"""
+    return (n + 1) * 5 if n < 24 else 120 + (n - 23) * 5
 
 
 def apply_pred(mkt, qdate, old):
-    """今日预测量能：历史 10 日分时形态基准 + 近 30/40/60 分钟量能强度趋势（趋势权重 0.85）；
+    """今日预测量能：早盘前 1 小时成交额按历史同段占比锚定全天（与开盘啦口径一致），
+    再与「今日累计 ÷ 历史同时刻累计占比」的实时形态加权，权重自上午 0.95 向尾盘 0.25 递减；
     数据不足时回退为历史成交占比校准曲线；并给出昨日全天对比。"""
     prev = (old or {}).get('mkt') if isinstance(old, dict) else {}
     prev = prev if isinstance(prev, dict) else {}
@@ -477,7 +489,7 @@ def apply_pred(mkt, qdate, old):
             mkt['pred'] = round(mkt['amt'], 2)
             mkt['pred_method'] = 'close'
         else:
-            mc = minute_curve(days, dash) if days else None
+            mc = minute_curve(days, dash, now_hm=now.hour * 60 + now.minute) if days else None
             if mc:
                 hist, v, n = mc
                 cur = sum(v)
@@ -493,14 +505,17 @@ def apply_pred(mkt, qdate, old):
                 tot = sum(hist)
                 base = sum(hist[:n + 1])
                 p_hist = cur * tot / base if base > 0 else None
-                p_flow = flow_pred(hist, v, n)
+                p_anchor = None
+                if n >= ANCHOR_BARS - 1 and sum(hist[:ANCHOR_BARS]) > 0:
+                    p_anchor = sum(v[:ANCHOR_BARS]) * tot / sum(hist[:ANCHOR_BARS])
                 if p_hist:
                     mkt['pred_shape'] = round(p_hist, 2)
-                if p_flow:
-                    mkt['pred_flow'] = round(p_flow, 2)
-                if p_flow and p_hist:
-                    mkt['pred'] = round(FLOW_W * p_flow + (1 - FLOW_W) * p_hist, 2)
-                    mkt['pred_method'] = 'flow'
+                if p_anchor and p_hist:
+                    w = anchor_weight(n, slot_of(bar_mins(n)))
+                    mkt['pred_anchor'] = round(p_anchor, 2)
+                    mkt['pred_w'] = round(w, 2)
+                    mkt['pred'] = round(w * p_anchor + (1 - w) * p_hist, 2)
+                    mkt['pred_method'] = 'anchor'
                 elif p_hist:
                     mkt['pred'] = round(p_hist, 2)
                     mkt['pred_method'] = 'curve'
