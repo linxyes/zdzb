@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 
 UT = '7eea3edcaed734bea9cbfc24409ed989'
+EM_UT = 'bd1d9ddb04089700cf9c27f6f7426281'
+EM_FS_BJ = 'm:0+t:81+s:2048'
 API = 'https://push2ex.eastmoney.com/'
 HDR = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36',
        'Referer': 'https://quote.eastmoney.com/'}
@@ -101,8 +103,56 @@ def ths_realhead(code):
         return None
 
 
-def market_overview():
-    """全市场涨跌家数（同花顺 indexflash）+ 沪深京成交额（同花顺 realhead + 腾讯北证50）"""
+def em_get(path):
+    txt = get_retry('https://push2.eastmoney.com/api/qt/' + path, HDR, retries=2, timeout=8)
+    if not txt:
+        return None
+    try:
+        return json.loads(txt)
+    except Exception:
+        return None
+
+
+def em_breadth():
+    """东财沪深指数涨跌家数 + 北交所列表统计，返回 (up, down, flat, scope) 或 None"""
+    j = em_get('ulist.np/get?ut=%s&fltt=2&invt=2&fields=f12,f104,f105,f106&secids=1.000001,0.399001' % EM_UT)
+    diff = ((j or {}).get('data') or {}).get('diff') or []
+    if isinstance(diff, dict):
+        diff = list(diff.values())
+    up = dn = fl = 0
+    for x in diff:
+        try:
+            up += int(x.get('f104') or 0)
+            dn += int(x.get('f105') or 0)
+            fl += int(x.get('f106') or 0)
+        except Exception:
+            pass
+    if up + dn < 1000:
+        return None
+    scope = '沪深'
+    j2 = em_get('clist/get?ut=%s&pn=1&pz=300&po=1&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f3' % (EM_UT, EM_FS_BJ))
+    d2 = ((j2 or {}).get('data') or {}).get('diff') or []
+    if isinstance(d2, dict):
+        d2 = list(d2.values())
+    if len(d2) >= 50:
+        bu = bd = bf = 0
+        for x in d2:
+            v = x.get('f3')
+            if not isinstance(v, (int, float)):
+                continue
+            if v > 0:
+                bu += 1
+            elif v < 0:
+                bd += 1
+            else:
+                bf += 1
+        if bu + bd + bf >= 50:
+            up, dn, fl, scope = up + bu, dn + bd, fl + bf, '全市场'
+    return up, dn, fl, scope
+
+
+def market_overview(prev=None):
+    """全市场涨跌家数（东财沪深指数 + 北交所列表，同花顺兜底）+ 沪深京成交额（同花顺沪深 + 腾讯北证50）"""
     mkt = {'up': None, 'down': None, 'flat': None, 'scope': '',
            'amt': None, 'sh': None, 'sz': None, 'bj': None, 'ut': ''}
     num = lambda d, k: float(d[k]) if d and d.get(k) not in (None, '') else None
@@ -129,20 +179,27 @@ def market_overview():
                     mkt['sz'] = amt
                 elif code == '899050':
                     mkt['bj'] = amt
+                t = f[30] if len(f) > 37 and f[30] else ''
+                if not mkt['ut'] and len(t) >= 12:
+                    mkt['ut'] = '%s-%s-%s %s:%s' % (t[:4], t[4:6], t[6:8], t[8:10], t[10:12])
             except Exception:
                 pass
 
     if all(mkt[k] is not None for k in ('sh', 'sz', 'bj')):
         mkt['amt'] = round(mkt['sh'] + mkt['sz'] + mkt['bj'], 2)
 
-    flash = get_retry('https://q.10jqka.com.cn/api.php?t=indexflash&', THS_HDR)
-    if flash:
-        try:
-            zd = json.loads(flash)['zdfb_data']
-            up, down = int(zd['znum']), int(zd['dnum'])
-            mkt.update(up=up, down=down, flat=max(0, sum(zd.get('zdfb') or []) - up - down), scope='全市场')
-        except Exception:
-            pass
+    b = em_breadth()
+    if b:
+        mkt.update(up=b[0], down=b[1], flat=b[2], scope=b[3])
+    if not mkt['scope']:
+        flash = get_retry('https://q.10jqka.com.cn/api.php?t=indexflash&', THS_HDR, retries=1, timeout=6)
+        if flash:
+            try:
+                zd = json.loads(flash)['zdfb_data']
+                up, down = int(zd['znum']), int(zd['dnum'])
+                mkt.update(up=up, down=down, flat=max(0, sum(zd.get('zdfb') or []) - up - down), scope='全市场')
+            except Exception:
+                pass
     if not mkt['scope']:
         b = [d for d in (sh, sz) if d]
         u = sum(int(float(d.get('38') or 0)) for d in b)
@@ -150,6 +207,12 @@ def market_overview():
         tot = sum(int(float(d.get('37') or 0)) for d in b)
         if tot:
             mkt.update(up=u, down=dn, flat=max(0, tot - u - dn), scope='沪深')
+    if mkt['up'] is None and isinstance(prev, dict) and prev.get('up') is not None:
+        for k in ('up', 'down', 'flat', 'scope'):
+            if k in prev:
+                mkt[k] = prev[k]
+        if not mkt['ut'] and prev.get('ut'):
+            mkt['ut'] = prev['ut']
     return mkt
 
 
@@ -162,7 +225,11 @@ def main(out):
     dt = (pool('getTopicDTPool', 'fund:asc', qdate) or {}).get('data') or {}
     zb = (pool('getTopicZBPool', 'fbt:asc', qdate) or {}).get('data') or {}
     first = [x for x in (zt.get('pool') or []) if x.get('lbc') == 1]
-    ct, mkt = concept_top(first), market_overview()
+    try:
+        prev = json.load(open(out, encoding='utf-8')).get('mkt')
+    except Exception:
+        prev = None
+    ct, mkt = concept_top(first), market_overview(prev)
     data = {
         'u': now_str(), 'td': qdate, 'mkt': mkt,
         'zt': {'tc': zt.get('tc', 0), 'qdate': zt.get('qdate', qdate), 'pool': slim(zt.get('pool'))},
