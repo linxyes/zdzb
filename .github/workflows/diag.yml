@@ -12,18 +12,5 @@ jobs:
       - name: probe
         run: |
           pip install -q requests
-          python3 -c "
-import json, time, requests, fetch_zdzb as f
-codes = json.load(open('bj_codes.json'))
-print('n_codes', len(codes))
-print('bj_breadth() ->', f.bj_breadth())
-for n in (100,):
-    q = ','.join('bj' + c for c in codes[:n])
-    t = time.time()
-    try:
-        r = requests.get('https://qt.gtimg.cn/q=' + q, headers=f.HDR, timeout=8)
-        r.encoding = 'gbk'
-        print('batch', n, 'http', r.status_code, 'len', len(r.text), 'sec', round(time.time()-t, 2), 'lines', len([x for x in r.text.split(';') if x.strip()]))
-    except Exception as e:
-        print('batch', n, 'ERR', repr(e), 'sec', round(time.time()-t, 2))
-"
+          python3 -c "import fetch_zdzb as f; print('n_codes', len(__import__('json').load(open('bj_codes.json')))); print('bj_breadth ->', f.bj_breadth())"
+          python3 -c "import json,time,requests,fetch_zdzb as f; codes=json.load(open('bj_codes.json')); t=time.time(); r=requests.get('https://qt.gtimg.cn/q='+','.join('bj'+c for c in codes[:100]), headers=f.HDR, timeout=8); print('http',r.status_code,'len',len(r.text),'sec',round(time.time()-t,2))"
