@@ -275,7 +275,7 @@ function fmtTime(v){if(v==null)return'--';const s=String(Math.floor(v)).padStart
 function fmtFund(v){return v>=1e8?(v/1e8).toFixed(2)+'亿':Math.round(v/1e4)+'万'}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function board(c){if(/^(920|8|4)/.test(c))return'30cm';if(/^(300|301|688|689)/.test(c))return'20cm';return''}
-function inWindow(){const n=bjNow(),dow=n.getUTCDay();if(dow===0||dow===6)return false;const hm=n.getUTCHours()*100+n.getUTCMinutes();return hm>=900&&hm<=1555}
+function inWindow(){const n=bjNow(),dow=n.getUTCDay();if(dow===0||dow===6)return false;const hm=n.getUTCHours()*100+n.getUTCMinutes();return hm>=800&&hm<=1555}
 function note(t){$('msg').textContent=t;$('msg').hidden=false}
 function pat(){try{return localStorage.getItem('zdzb_pat')||''}catch(e){return ''}}
 function updateStatus(){const on=inWindow();document.querySelector('.live-dot').classList.toggle('off',!on)}
@@ -326,7 +326,7 @@ $('cfgBtn').addEventListener('click',function(){var on=$('cfg').classList.toggle
 $('tsBtn').addEventListener('click',function(){var v=$('tk').value.trim();if(!v){note('请输入令牌');return;}try{localStorage.setItem('zdzb_pat',v)}catch(e){note('浏览器不允许保存');return;}$('tk').value='';$('cfg').classList.remove('on');note('已保存到本机，点「刷新」即可重新抓取');});
 $('tcBtn').addEventListener('click',function(){try{localStorage.removeItem('zdzb_pat')}catch(e){}$('tk').value='';note('已清除本机令牌');});
 function tick(){
-if(!inWindow()){$('hint').textContent='非交易时段 · 快照定格，可用「刷新」手动抓取';return;}
+if(!inWindow()){$('hint').textContent='非交易时段（自动刷新 交易日 08:00–15:55）· 可点「刷新」手动抓取';return;}
 var left=Math.max(0,next-Date.now()),m=Math.floor(left/60000),s=Math.floor(left%60000/1000);
 $('hint').textContent=('0'+m).slice(-2)+':'+('0'+s).slice(-2)+' 后自动刷新';
 if(left<=0&&!busy){next=Date.now()+MS;load(false);}

@@ -3,7 +3,7 @@ name: 更新涨跌炸板快照
 on:
   schedule:
     # 全天每 5 分钟唤醒：避免低频 cron 被 GitHub 丢弃/拖延；
-    # 脚本自行判断交易窗口（北京 09:00-15:55），窗口外秒退。
+    # 脚本自行判断交易时段（北京 08:00-15:55），时段外秒退。
     - cron: '*/5 * * * 1-5'
   # 手动抓取：页面刷新按钮触发，立即抓一次，不受交易时段限制
   workflow_dispatch:
@@ -19,8 +19,8 @@ concurrency:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    # 盘前等待最多 30 分钟 + 盘中 50 分钟循环，留足余量
-    timeout-minutes: 90
+    # 循环最多约 55 分钟，留足余量
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,13 +38,7 @@ jobs:
             local dow hm
             dow=$(TZ=Asia/Shanghai date +%u)
             hm=$((10#$(TZ=Asia/Shanghai date +%H%M)))
-            [ "$dow" -le 5 ] && [ "$hm" -ge 900 ] && [ "$hm" -le 1555 ]
-          }
-          wake_window() {
-            local dow hm
-            dow=$(TZ=Asia/Shanghai date +%u)
-            hm=$((10#$(TZ=Asia/Shanghai date +%H%M)))
-            [ "$dow" -le 5 ] && [ "$hm" -ge 830 ] && [ "$hm" -le 1555 ]
+            [ "$dow" -le 5 ] && [ "$hm" -ge 800 ] && [ "$hm" -le 1555 ]
           }
           fetch_once() {
             if ! python3 fetch_zdzb.py zdzb_latest.json; then
@@ -74,19 +68,9 @@ jobs:
             fetch_once
             exit 0
           fi
-          # 定时触发：08:30 起接单，窗口外直接退出
-          if ! wake_window; then
-            echo "非交易时段，无需抓取"
-            exit 0
-          fi
-          # 盘前唤醒后等到 09:00 再开抓，避免依赖 09:00 整点 cron 的调度延迟
-          waited=0
-          while ! in_window && [ "$waited" -lt 1900 ]; do
-            sleep 20
-            waited=$((waited + 20))
-          done
+          # 定时触发：仅在交易日 08:00-15:55 抓取，时段外直接退出
           if ! in_window; then
-            echo "未到交易时段，退出"
+            echo "非交易时段，无需抓取"
             exit 0
           fi
           # 交易时段内有限短循环：最多 10 轮、每轮 5 分钟（约 50 分钟），扛住 cron 调度延迟
