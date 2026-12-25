@@ -387,7 +387,7 @@ def sina_minute_amt():
 CURVE_N_HIST = 10         # 历史形态窗口：最近 N 个完整交易日
 ANCHOR_BARS = 12          # 早盘锚：开盘前 1 小时（12 根 5 分钟 K 线）
 ANCHOR_W0 = 0.95          # 上午早盘锚权重
-ANCHOR_W1 = 0.25          # 尾盘早盘锚权重下限（其余交给实时形态）
+ANCHOR_W1 = 0.50          # 尾盘早盘锚权重下限（其余交给实时形态）
 
 
 def minute_curve(days, dash, n_hist=CURVE_N_HIST, now_hm=None):
@@ -427,15 +427,15 @@ def minute_curve(days, dash, n_hist=CURVE_N_HIST, now_hm=None):
 
 
 def anchor_weight(n, slot):
-    """早盘锚权重：10:30 前不满 1 小时用历史形态；10:30-11:30 锚定 0.95；午后随时间线性降到 0.25，
+    """早盘锚权重：10:30 前不满 1 小时用历史形态；10:30-13:00 锚定 0.95；13:00-15:00 线性降到 0.50，
     让预测在保留「早盘定全天」主基调的同时逐步吸收下午真实量能。"""
     if n < ANCHOR_BARS - 1:
         return 0.0
     hh, mm = slot.split(':')
     hm = int(hh) * 60 + int(mm)
-    if hm <= 690:
+    if hm <= 780:
         return ANCHOR_W0
-    w = ANCHOR_W0 - (ANCHOR_W0 - ANCHOR_W1) * (hm - 690) / 210.0
+    w = ANCHOR_W0 - (ANCHOR_W0 - ANCHOR_W1) * (hm - 780) / 120.0
     return max(ANCHOR_W1, w)
 
 
@@ -446,7 +446,7 @@ def bar_mins(n):
 
 def apply_pred(mkt, qdate, old):
     """今日预测量能：早盘前 1 小时成交额按历史同段占比锚定全天（与开盘啦口径一致），
-    再与「今日累计 ÷ 历史同时刻累计占比」的实时形态加权，权重自上午 0.95 向尾盘 0.25 递减；
+    再与「今日累计 ÷ 历史同时刻累计占比」的实时形态加权，权重 10:30-13:00 为 0.95、午后线性降到尾盘 0.50；
     数据不足时回退为历史成交占比校准曲线；并给出昨日全天对比。"""
     prev = (old or {}).get('mkt') if isinstance(old, dict) else {}
     prev = prev if isinstance(prev, dict) else {}
