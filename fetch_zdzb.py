@@ -130,12 +130,17 @@ def em_breadth():
     if up + dn < 1000:
         return None
     scope = '沪深'
-    j2 = em_get('clist/get?ut=%s&pn=1&pz=300&po=1&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f3' % (EM_UT, EM_FS_BJ))
-    d2 = ((j2 or {}).get('data') or {}).get('diff') or []
-    if isinstance(d2, dict):
-        d2 = list(d2.values())
-    if len(d2) >= 50:
-        bu = bd = bf = 0
+    bu = bd = bf = btotal = 0
+    for pn in range(1, 6):
+        j2 = em_get('clist/get?ut=%s&pn=%d&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f3'
+                    % (EM_UT, pn, EM_FS_BJ))
+        data = (j2 or {}).get('data') or {}
+        d2 = data.get('diff') or []
+        if isinstance(d2, dict):
+            d2 = list(d2.values())
+        if not d2:
+            break
+        btotal = max(btotal, int(data.get('total') or 0))
         for x in d2:
             v = x.get('f3')
             if not isinstance(v, (int, float)):
@@ -146,8 +151,11 @@ def em_breadth():
                 bd += 1
             else:
                 bf += 1
-        if bu + bd + bf >= 50:
-            up, dn, fl, scope = up + bu, dn + bd, fl + bf, '全市场'
+        if len(d2) < 100 or (btotal and pn * 100 >= btotal):
+            break
+        time.sleep(0.3)
+    if bu + bd + bf >= 50:
+        up, dn, fl, scope = up + bu, dn + bd, fl + bf, '全市场'
     return up, dn, fl, scope
 
 
