@@ -2,7 +2,7 @@
 """服务端抓取 A 股涨停/跌停/炸板快照（东财 push2ex 池，剔除 ST）及全市场涨跌家数、沪深京成交额。
 由 GitHub Actions 定时调用，产出 zdzb_latest.json，页面只读快照。
 """
-import json, sys, time, re, datetime
+import json, sys, time, re, datetime, os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 
@@ -119,37 +119,38 @@ def em_get(path, retries=2, timeout=6):
 
 
 def bj_breadth():
-    """北交所全量涨跌平家数（分页统计）；任一页失败返回 None"""
+    """北交所全量涨跌平家数：腾讯行情批量统计（东财 clist 分页在 Actions 出口常被限流）"""
+    try:
+        fn = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bj_codes.json')
+        codes = json.load(open(fn, encoding='utf-8'))
+    except Exception:
+        return None
     bu = bd = bf = 0
-    btotal = 0
-    for pn in range(1, 10):
-        data = {}
-        for _ in range(3):
-            j2 = em_get('clist/get?ut=%s&pn=%d&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=%s&fields=f3'
-                        % (EM_UT, pn, EM_FS_BJ), retries=2, timeout=8)
-            data = (j2 or {}).get('data') or {}
-            if data.get('diff'):
-                break
-            time.sleep(0.4)
-        d2 = data.get('diff') or []
-        if isinstance(d2, dict):
-            d2 = list(d2.values())
-        if not d2:
+    for i in range(0, len(codes), 100):
+        q = ','.join('bj' + c for c in codes[i:i + 100])
+        try:
+            r = requests.get('https://qt.gtimg.cn/q=' + q, headers=HDR, timeout=8)
+            r.encoding = 'gbk'
+        except Exception:
             return None
-        btotal = max(btotal, int(data.get('total') or 0))
-        for x in d2:
-            v = x.get('f3')
-            if not isinstance(v, (int, float)):
+        for line in r.text.split(';'):
+            if '"' not in line or '~' not in line:
                 continue
-            if v > 0:
-                bu += 1
-            elif v < 0:
-                bd += 1
-            else:
-                bf += 1
-        if len(d2) < 100 or (btotal and pn * 100 >= btotal):
-            break
-        time.sleep(0.2)
+            try:
+                f = line[line.index('"') + 1:line.rindex('"')].split('~')
+                if len(f) < 35:
+                    continue
+                if float(f[3] or 0) <= 0:
+                    continue
+                pct = float(f[32] or 0)
+                if pct > 0:
+                    bu += 1
+                elif pct < 0:
+                    bd += 1
+                else:
+                    bf += 1
+            except Exception:
+                pass
     return (bu, bd, bf) if bu + bd + bf >= 50 else None
 
 
