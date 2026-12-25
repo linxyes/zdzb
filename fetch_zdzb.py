@@ -103,14 +103,19 @@ def ths_realhead(code):
         return None
 
 
-def em_get(path, retries=3, timeout=8):
-    txt = get_retry('https://push2.eastmoney.com/api/qt/' + path, HDR, retries=retries, timeout=timeout)
-    if not txt:
-        return None
-    try:
-        return json.loads(txt)
-    except Exception:
-        return None
+EM_HOSTS = ('push2.eastmoney.com', '1.push2.eastmoney.com', '82.push2.eastmoney.com')
+
+
+def em_get(path, retries=2, timeout=6):
+    for host in EM_HOSTS:
+        txt = get_retry('https://%s/api/qt/%s' % (host, path), HDR, retries=retries, timeout=timeout)
+        if not txt:
+            continue
+        try:
+            return json.loads(txt)
+        except Exception:
+            pass
+    return None
 
 
 def bj_breadth():
@@ -148,8 +153,9 @@ def bj_breadth():
     return (bu, bd, bf) if bu + bd + bf >= 50 else None
 
 
-def em_breadth():
-    """东财沪深指数涨跌家数 + 北交所列表统计，返回 (up, down, flat, scope) 或 None"""
+def em_breadth(prev=None):
+    """东财沪深指数涨跌家数 + 北交所列表统计，返回 (up, down, flat, scope, bju, bjd, bjf) 或 None。
+    北交所分页偶发失败时沿用上一快照的北交所分项，避免退化为沪深口径。"""
     j = em_get('ulist.np/get?ut=%s&fltt=2&invt=2&fields=f12,f104,f105,f106&secids=1.000001,0.399001' % EM_UT)
     diff = ((j or {}).get('data') or {}).get('diff') or []
     if isinstance(diff, dict):
@@ -164,17 +170,19 @@ def em_breadth():
             pass
     if up + dn < 1000:
         return None
-    scope = '沪深'
     bj = bj_breadth() or bj_breadth()
+    if not bj and isinstance(prev, dict) and prev.get('bju') is not None:
+        bj = (int(prev.get('bju') or 0), int(prev.get('bjd') or 0), int(prev.get('bjf') or 0))
     if bj:
-        up, dn, fl, scope = up + bj[0], dn + bj[1], fl + bj[2], '全市场'
-    return up, dn, fl, scope
+        return up + bj[0], dn + bj[1], fl + bj[2], '全市场', bj[0], bj[1], bj[2]
+    return up, dn, fl, '沪深', None, None, None
 
 
 def market_overview(prev=None):
     """全市场涨跌家数（东财沪深指数 + 北交所列表，同花顺兜底）+ 沪深京成交额（同花顺沪深 + 腾讯北证50）"""
     mkt = {'up': None, 'down': None, 'flat': None, 'scope': '',
-           'amt': None, 'sh': None, 'sz': None, 'bj': None, 'ut': ''}
+           'amt': None, 'sh': None, 'sz': None, 'bj': None, 'ut': '',
+           'bju': None, 'bjd': None, 'bjf': None}
     num = lambda d, k: float(d[k]) if d and d.get(k) not in (None, '') else None
 
     sh, sz = ths_realhead('hs_1A0001'), ths_realhead('hs_399001')
@@ -208,9 +216,10 @@ def market_overview(prev=None):
     if all(mkt[k] is not None for k in ('sh', 'sz', 'bj')):
         mkt['amt'] = round(mkt['sh'] + mkt['sz'] + mkt['bj'], 2)
 
-    b = em_breadth()
+    b = em_breadth(prev)
     if b:
-        mkt.update(up=b[0], down=b[1], flat=b[2], scope=b[3])
+        mkt.update(up=b[0], down=b[1], flat=b[2], scope=b[3],
+                   bju=b[4], bjd=b[5], bjf=b[6])
     if not mkt['scope']:
         flash = get_retry('https://q.10jqka.com.cn/api.php?t=indexflash&', THS_HDR, retries=1, timeout=6)
         if flash:
@@ -228,7 +237,7 @@ def market_overview(prev=None):
         if tot:
             mkt.update(up=u, down=dn, flat=max(0, tot - u - dn), scope='沪深')
     if mkt['up'] is None and isinstance(prev, dict) and prev.get('up') is not None:
-        for k in ('up', 'down', 'flat', 'scope'):
+        for k in ('up', 'down', 'flat', 'scope', 'bju', 'bjd', 'bjf'):
             if k in prev:
                 mkt[k] = prev[k]
         if not mkt['ut'] and prev.get('ut'):
