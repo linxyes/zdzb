@@ -581,11 +581,15 @@ def sync_archive(data, archive_path, quotes=None):
     zb = (data.get('zb') or {}).get('pool') or []
     mkt = data.get('mkt') or {}
     entry = {
-        'zt': [[x['c'], x['n'], x.get('lbc', 1), x.get('hybk', '')] for x in zt],
-        'dt': [[x['c'], x['n'], x.get('hybk', '')] for x in dt],
-        'zb': [[x['c'], x['n'], x.get('hybk', '')] for x in zb],
+        'u': u,
+        'zt': [[x['c'], x['n'], x.get('lbc', 1), x.get('fbt'), x.get('lbt'), x.get('fund'),
+                x.get('hybk', ''), x.get('zbc'), x.get('zdp')] for x in zt],
+        'dt': [[x['c'], x['n'], x.get('lbt'), x.get('fund'), x.get('hybk', ''), x.get('zdp')] for x in dt],
+        'zb': [[x['c'], x['n'], x.get('fbt'), x.get('hybk', ''), x.get('zbc'), x.get('zdp')] for x in zb],
         'concept': data.get('concept_top') or [],
-        'up': mkt.get('up'), 'down': mkt.get('down'), 'amt': mkt.get('amt'),
+        'up': mkt.get('up'), 'down': mkt.get('down'), 'flat': mkt.get('flat'),
+        'amt': mkt.get('amt'), 'sh': mkt.get('sh'), 'sz': mkt.get('sz'), 'bj': mkt.get('bj'),
+        'scope': mkt.get('scope'), 'ut': mkt.get('ut'),
         'zt_tc': (data.get('zt') or {}).get('tc', len(zt)),
         'dt_tc': (data.get('dt') or {}).get('tc', len(dt)),
         'zb_tc': (data.get('zb') or {}).get('tc', len(zb)),

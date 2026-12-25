@@ -23,7 +23,7 @@ h1{font-size:26px;font-weight:800;letter-spacing:.5px}
 .btn{margin-left:2px;border:1px solid var(--acc);color:var(--acc);background:rgba(76,154,255,.08);font-size:13px;font-weight:600;padding:8px 18px;border-radius:8px;cursor:pointer;transition:.15s}
 .btn:hover{background:rgba(76,154,255,.18)}
 .btn:active{background:rgba(76,154,255,.26)}
-.btn.loading{opacity:.55;pointer-events:none}
+.btn.loading{opacity:.55;pointer-events:none}.day-sel{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:7px;font-size:12px;padding:6px 8px;cursor:pointer;font-family:inherit}.day-sel:focus{outline:none;border-color:var(--acc)}
 .snap{display:flex;flex-direction:column;gap:2px}.hint{color:var(--mut);font-size:12px;line-height:1.3}
 .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:14px}
 .kpi{background:linear-gradient(135deg,var(--card),var(--card2));border:1px solid var(--bd);border-radius:12px;padding:18px 22px;position:relative;overflow:hidden}
@@ -93,6 +93,7 @@ tr:nth-child(even) td{background:rgba(255,255,255,.015)}
   h1{font-size:20px}
   .meta-row{gap:8px;width:100%}
   .trade,.clock{font-size:12px}
+  .day-sel{font-size:11px;padding:5px 6px}
   .btn{margin-left:auto;font-size:12px;padding:6px 12px;border-radius:7px}
   .hint{font-size:11px;margin-left:0;width:100%}
   .kpis{gap:8px;margin-bottom:12px}
@@ -185,7 +186,7 @@ footer{max-width:1500px;margin:10px auto 0;padding:0 22px;font-size:10px;color:v
 <header>
   <div class="title-row"><span class="live-dot"></span><h1>A股涨跌炸板</h1></div>
   <div class="meta-row">
-    <span class="trade">交易日 <b id="tradeDay">--</b></span>
+    <span class="trade">交易日 <b id="tradeDay">--</b></span><select class="day-sel" id="daySel" title="查看历史交易日快照"><option value="">当前快照</option></select>
     <div class="snap"><span class="clock" id="clock">快照 --</span><div class="hint" id="hint">--:-- 后自动刷新</div></div>
     <button class="btn" id="cfgBtn">令牌</button><button class="btn" id="refreshBtn">刷新</button>
   </div>
@@ -277,7 +278,7 @@ function bjNow(){return new Date(Date.now()+8*3600*1000)}
 function mmdd(q){return q?q.slice(4,6)+'-'+q.slice(6,8):''}
 function fullDate(q){return q?q.slice(0,4)+'-'+q.slice(4,6)+'-'+q.slice(6,8):''}
 function fmtTime(v){if(v==null)return'--';const s=String(Math.floor(v)).padStart(6,'0');return s.slice(0,2)+':'+s.slice(2,4)+':'+s.slice(4,6)}
-function fmtFund(v){return v>=1e8?(v/1e8).toFixed(2)+'亿':Math.round(v/1e4)+'万'}
+function fmtFund(v){if(v==null)return'--';return v>=1e8?(v/1e8).toFixed(2)+'亿':Math.round(v/1e4)+'万'}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function board(c){if(/^(920|8|4)/.test(c))return'30cm';if(/^(300|301|688|689)/.test(c))return'20cm';return''}
 function inWindow(){const n=bjNow(),dow=n.getUTCDay();if(dow===0||dow===6)return false;const hm=n.getUTCHours()*100+n.getUTCMinutes();return hm>=800&&hm<=1555}
@@ -320,21 +321,34 @@ if(ct.length){out+='<div class="row"><span class="k">主线持续：</span><span
 out+='<div class="hist">'+days.slice(Math.max(0,pos-6),pos+1).map(function(k){var a=arc[k];return '<span>'+mmdd(k)+' 涨停 <b class="up">'+(a.zt_tc==null?(a.zt||[]).length:a.zt_tc)+'</b> / 跌停 '+(a.dt_tc==null?(a.dt||[]).length:a.dt_tc)+(a.amt!=null?' / '+a.amt.toFixed(0)+' 亿':'')+'</span>'}).join('')+'</div>';
 $('rvBody').innerHTML=out;
 }
-function loadArchive(){fetch('archive.json?ts='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(a){if(a&&typeof a==='object'){ARC=a;renderReview(ARC,LAST)}}).catch(function(){})}
+
+function arcToSnap(e,key){return{td:key,u:e.u||(mmdd(key)+' 15:00'),
+mkt:{up:e.up,down:e.down,flat:e.flat,amt:e.amt,sh:e.sh,sz:e.sz,bj:e.bj,scope:e.scope||'全市场',ut:e.ut},
+zt:{tc:e.zt_tc==null?(e.zt||[]).length:e.zt_tc,pool:(e.zt||[]).map(function(x){return x.length>=9?{c:x[0],n:x[1],lbc:x[2],fbt:x[3],lbt:x[4],fund:x[5],hybk:x[6],zbc:x[7],zdp:x[8]}:{c:x[0],n:x[1],lbc:x[2],hybk:x[3],fund:null}})},
+dt:{tc:e.dt_tc==null?(e.dt||[]).length:e.dt_tc,pool:(e.dt||[]).map(function(x){return x.length>=6?{c:x[0],n:x[1],lbt:x[2],fund:x[3],hybk:x[4],zdp:x[5]}:{c:x[0],n:x[1],hybk:x[2],fund:null}})},
+zb:{tc:e.zb_tc==null?(e.zb||[]).length:e.zb_tc,pool:(e.zb||[]).map(function(x){return x.length>=6?{c:x[0],n:x[1],fbt:x[2],hybk:x[3],zbc:x[4],zdp:x[5]}:{c:x[0],n:x[1],hybk:x[2]}})},
+concept_top:e.concept||[]}}
+function fillDays(){var sel=$('daySel'),prev=sel.value,days=Object.keys(ARC).sort().reverse();if(!sel)return;
+sel.innerHTML='<option value="">当前快照</option>'+days.map(function(k){return '<option value="'+k+'">'+mmdd(k)+' 收盘快照</option>'}).join('');
+sel.value=(prev&&ARC[prev])?prev:''}
+function showDay(key){var sel=$('daySel');if(sel)sel.value=key||'';
+if(!key||!ARC[key]){if(LAST){render(LAST);renderReview(ARC,LAST);$('clock').textContent='快照 '+LAST.u}return}
+var snap=arcToSnap(ARC[key],key);render(snap);renderReview(ARC,snap);$('clock').textContent='快照 '+(ARC[key].u||mmdd(key)+' 15:00')}
+function loadArchive(){fetch('archive.json?ts='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(a){if(a&&typeof a==='object'){ARC=a;fillDays();if(!$('daySel').value)renderReview(ARC,LAST);else showDay($('daySel').value)}}).catch(function(){})}
 var busy=false,curU='',polling=0,next=0,MS=300000,lastAuto=0,lastChk=0;
 function load(manual){
 if(busy)return;busy=true;
 const b=$('refreshBtn');b.classList.add('loading');b.textContent='刷新中';
 fetch('zdzb_latest.json?ts='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
 if(!j||!j.zt||!j.zt.pool)throw new Error('数据格式异常');
-curU=j.u;LAST=j;render(j);loadArchive();$('clock').textContent='快照 '+j.u;if(!manual)$('msg').hidden=true;
+curU=j.u;LAST=j;if(!$('daySel').value){render(j);$('clock').textContent='快照 '+j.u}loadArchive();if(!manual)$('msg').hidden=true;
 }).catch(function(e){if(manual)note('刷新失败：'+e.message+'，已保留上次数据')}).then(function(){busy=false;b.classList.remove('loading');b.textContent='刷新';next=Date.now()+MS;updateStatus()});
 }
 function poll(){
 var n=0,old=curU;clearInterval(polling);
 polling=setInterval(function(){n++;
 fetch('zdzb_latest.json?ts='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
-if(j&&j.u!==old){curU=j.u;LAST=j;render(j);loadArchive();$('clock').textContent='快照 '+j.u;note('已抓取到最新数据 '+j.u);clearInterval(polling);}
+if(j&&j.u!==old){curU=j.u;LAST=j;if(!$('daySel').value){render(j);$('clock').textContent='快照 '+j.u}loadArchive();note('已抓取到最新数据 '+j.u);clearInterval(polling);}
 }).catch(function(){});
 if(n>=12)clearInterval(polling);
 },10000);
@@ -350,6 +364,7 @@ else if(r.status===401){note('令牌无效或已过期，请重新设置');$('cf
 else note('触发失败 HTTP '+r.status+'，已保留上次数据');
 }).catch(function(e){note('触发失败：'+e.message)});
 }
+$('daySel').addEventListener('change',function(){showDay(this.value)});
 $('refreshBtn').addEventListener('click',function(){load(true);dispatch();});
 $('cfgBtn').addEventListener('click',function(){var on=$('cfg').classList.toggle('on');if(on)$('tst').textContent=pat()?'已设置':'未设置';});
 $('tsBtn').addEventListener('click',function(){var v=$('tk').value.trim();if(!v){note('请输入令牌');return;}try{localStorage.setItem('zdzb_pat',v)}catch(e){note('浏览器不允许保存');return;}$('tk').value='';$('cfg').classList.remove('on');note('已保存到本机，点「刷新」即可重新抓取');});
