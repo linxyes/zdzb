@@ -133,7 +133,6 @@ tr:nth-child(even) td{background:rgba(255,255,255,.015)}
   .kpi .big{font-size:25px}
 }
 @media(max-width:340px){
-  th,td{white-space:normal}
   .code,.tm,.fd,.up,.dn,.zbc,.lb,.bt{white-space:nowrap}
 }
 /* 手机双排（360px 起）：强制并排、保留行业列，隐藏代码列；炸板另隐藏炸板次数 */
@@ -148,8 +147,9 @@ tr:nth-child(even) td{background:rgba(255,255,255,.015)}
   .ph .cnt{font-size:8px;padding:0 5px}
   .phant{padding:6px 6px;font-size:10px;gap:2px 6px}
   table{font-size:9px}
-  th{padding:4px 1.5px;font-size:8.5px;white-space:normal;line-height:1.15}
-  td{padding:4px 1.5px;white-space:normal;line-height:1.2}
+  th{padding:4px 6px;font-size:8.5px;white-space:nowrap;line-height:1.15}
+  td{padding:4px 6px;white-space:nowrap;line-height:1.2}
+  .tw table{width:max-content;min-width:100%}
   .code,.tm,.fd,.up,.dn,.zbc,.lb,.bt{white-space:nowrap}
   .tm{font-size:8.5px}
   .lb{font-size:8.5px;padding:0 3px;border-radius:3px}
