@@ -5,8 +5,14 @@ on:
     # 全天每 5 分钟唤醒：避免低频 cron 被 GitHub 丢弃/拖延；
     # 脚本自行判断交易时段（北京 08:00-15:55），时段外秒退。
     - cron: '*/5 * * * 1-5'
-  # 手动抓取：页面刷新按钮触发，立即抓一次，不受交易时段限制
+  # 手动抓取：页面刷新按钮触发，立即抓一次，不受交易时段限制；
+  # 传 loop=1 时按定时任务方式持续运行至收盘
   workflow_dispatch:
+    inputs:
+      loop:
+        description: '1=持续运行至收盘'
+        required: false
+        default: '0'
 
 permissions:
   contents: write
@@ -31,6 +37,7 @@ jobs:
       - name: 抓取快照
         env:
           EVENT: ${{ github.event_name }}
+          LOOP: ${{ github.event.inputs.loop }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -63,8 +70,8 @@ jobs:
             done
             echo "推送失败，等待下一轮重试"
           }
-          # 手动触发：只抓一次就退出，不占用定时循环的并发槽
-          if [ "$EVENT" = "workflow_dispatch" ]; then
+          # 手动触发：只抓一次就退出；loop=1 时按定时任务持续运行
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$LOOP" != "1" ]; then
             fetch_once
             exit 0
           fi
