@@ -6,9 +6,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: probe
         run: |
-          echo "== curl 5 codes =="
-          curl -s -w "\nHTTP %{http_code} SIZE %{size_download}\n" "https://qt.gtimg.cn/q=bj920505,bj920575,bj920061,bj920807,bj920090" | head -c 700
-          echo
-          python3 -c "import json,requests; codes=json.load(open('bj_codes.json')); print('codes',len(codes)); [print('batch',n,'http',(lambda r:(r.status_code,len(r.text),r.text[:120]))(requests.get('https://qt.gtimg.cn/q='+','.join('bj'+c for c in codes[:n]),headers={'User-Agent':'Mozilla/5.0','Referer':'https://quote.eastmoney.com/'},timeout=10))) for n in (5,50,100)]"
+          pip install -q requests
+          python3 -c "
+import json, time, requests, fetch_zdzb as f
+codes = json.load(open('bj_codes.json'))
+print('n_codes', len(codes))
+print('bj_breadth() ->', f.bj_breadth())
+for n in (100,):
+    q = ','.join('bj' + c for c in codes[:n])
+    t = time.time()
+    try:
+        r = requests.get('https://qt.gtimg.cn/q=' + q, headers=f.HDR, timeout=8)
+        r.encoding = 'gbk'
+        print('batch', n, 'http', r.status_code, 'len', len(r.text), 'sec', round(time.time()-t, 2), 'lines', len([x for x in r.text.split(';') if x.strip()]))
+    except Exception as e:
+        print('batch', n, 'ERR', repr(e), 'sec', round(time.time()-t, 2))
+"
