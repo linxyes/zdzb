@@ -2,25 +2,25 @@ name: 更新涨跌炸板快照
 
 on:
   schedule:
-    # 北京 周一~周五 09:00-15:55 每 5 分钟唤醒（UTC 01:00-07:55）
-    - cron: '*/5 1-7 * * 1-5'
-    # 全天每 15 分钟保底唤醒；循环内按交易窗口降为 5 分钟粒度
-    - cron: '*/15 * * * *'
-  # 手动抓取：页面刷新按钮触发，首次立即抓取，不受交易时段限制
+    # 全天每 5 分钟唤醒：避免低频 cron 被 GitHub 丢弃/拖延；
+    # 脚本自行判断交易窗口（北京 09:00-15:55），窗口外秒退。
+    - cron: '*/5 * * 1-5'
+  # 手动抓取：页面刷新按钮触发，立即抓一次，不受交易时段限制
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# 不取消进行中的循环：新 run 排队衔接，最多保留 1 个 pending
+# 定时循环与手动触发分开排队，手动抓取不必等循环结束
 concurrency:
-  group: zdzb-fetch
+  group: zdzb-fetch-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 盘前等待最多 30 分钟 + 盘中 50 分钟循环，留足余量
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,6 +39,12 @@ jobs:
             dow=$(TZ=Asia/Shanghai date +%u)
             hm=$((10#$(TZ=Asia/Shanghai date +%H%M)))
             [ "$dow" -le 5 ] && [ "$hm" -ge 900 ] && [ "$hm" -le 1555 ]
+          }
+          wake_window() {
+            local dow hm
+            dow=$(TZ=Asia/Shanghai date +%u)
+            hm=$((10#$(TZ=Asia/Shanghai date +%H%M)))
+            [ "$dow" -le 5 ] && [ "$hm" -ge 830 ] && [ "$hm" -le 1555 ]
           }
           fetch_once() {
             if ! python3 fetch_zdzb.py zdzb_latest.json; then
@@ -63,12 +69,24 @@ jobs:
             done
             echo "推送失败，等待下一轮重试"
           }
-          # 手动触发：立即抓一次；非交易时段抓完即退出
+          # 手动触发：只抓一次就退出，不占用定时循环的并发槽
           if [ "$EVENT" = "workflow_dispatch" ]; then
             fetch_once
-            in_window || exit 0
-          elif ! in_window; then
+            exit 0
+          fi
+          # 定时触发：08:30 起接单，窗口外直接退出
+          if ! wake_window; then
             echo "非交易时段，无需抓取"
+            exit 0
+          fi
+          # 盘前唤醒后等到 09:00 再开抓，避免依赖 09:00 整点 cron 的调度延迟
+          waited=0
+          while ! in_window && [ "$waited" -lt 1900 ]; do
+            sleep 20
+            waited=$((waited + 20))
+          done
+          if ! in_window; then
+            echo "未到交易时段，退出"
             exit 0
           fi
           # 交易时段内有限短循环：最多 10 轮、每轮 5 分钟（约 50 分钟），扛住 cron 调度延迟
