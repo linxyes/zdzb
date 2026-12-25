@@ -9,19 +9,6 @@ jobs:
       - name: probe
         run: |
           echo "== curl 5 codes =="
-          curl -s -w "\nHTTP %{http_code} SIZE %{size_download}\n" "https://qt.gtimg.cn/q=bj920505,bj920575,bj920061,bj920807,bj920090" | iconv -f gbk -t utf-8 2>/dev/null | head -c 600
+          curl -s -w "\nHTTP %{http_code} SIZE %{size_download}\n" "https://qt.gtimg.cn/q=bj920505,bj920575,bj920061,bj920807,bj920090" | head -c 700
           echo
-          python3 - <<'PY'
-import json, requests
-codes=json.load(open('bj_codes.json'))
-print('codes', len(codes))
-for n in (5, 50, 100):
-    q=','.join('bj'+c for c in codes[:n])
-    try:
-        r=requests.get('https://qt.gtimg.cn/q='+q, headers={'User-Agent':'Mozilla/5.0','Referer':'https://quote.eastmoney.com/'}, timeout=10)
-        r.encoding='gbk'
-        lines=[x for x in r.text.split(';') if x.strip()]
-        print('batch', n, 'http', r.status_code, 'len', len(r.text), 'lines', len(lines), 'preview', repr(r.text[:160]))
-    except Exception as e:
-        print('batch', n, 'ERR', repr(e))
-PY
+          python3 -c "import json,requests; codes=json.load(open('bj_codes.json')); print('codes',len(codes)); [print('batch',n,'http',(lambda r:(r.status_code,len(r.text),r.text[:120]))(requests.get('https://qt.gtimg.cn/q='+','.join('bj'+c for c in codes[:n]),headers={'User-Agent':'Mozilla/5.0','Referer':'https://quote.eastmoney.com/'},timeout=10))) for n in (5,50,100)]"
