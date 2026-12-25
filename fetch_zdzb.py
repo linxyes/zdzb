@@ -360,11 +360,11 @@ def curve_ratio(m):
 
 
 SINA_K_URL = ('https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_=/'
-              'CN_MarketDataService.getKLineData?symbol={}&scale=5&ma=no&datalen=400')
+              'CN_MarketDataService.getKLineData?symbol={}&scale=5&ma=no&datalen=1023')
 
 
 def sina_minute_amt():
-    """新浪 5 分钟 K 线沪深京成交额（亿元），返回 {日期: {HHMM: 当日累计成交额}}"""
+    """新浪 5 分钟 K 线沪深京成交额（亿元），返回 {日期: {HHMM: 该 5 分钟段成交额}}"""
     raw = defaultdict(float)
     for code in ('sh000001', 'sz399106', 'bj899050'):
         try:
@@ -384,8 +384,58 @@ def sina_minute_amt():
     return days if len(days) >= 2 else None
 
 
+CURVE_N_HIST = 10         # 历史形态窗口：最近 N 个完整交易日
+FLOW_WINS = (6, 8, 12)    # 近期量能窗口：最近 30 / 40 / 60 分钟（5 分钟 K 线根数）
+FLOW_W = 0.85             # 趋势（近期量能强度）权重，其余 0.15 给历史形态基准
+
+
+def minute_curve(days, dash, n_hist=CURVE_N_HIST):
+    """返回 (hist, today, n)：hist 为最近 n_hist 个完整交易日各 5 分钟刻度的平均成交额，
+    today 为今日各刻度成交额，n 为今日最后一根已出 K 线的下标；数据不足返回 None。"""
+    full = [d for d in sorted(days) if d < dash and len(days[d]) >= 48]
+    if not full:
+        return None
+    full = full[-n_hist:]
+    slots = sorted(days[full[-1]])
+    if len(slots) < 48:
+        return None
+    hist = [0.0] * len(slots)
+    for d in full:
+        for i, s in enumerate(slots):
+            hist[i] += days[d].get(s, 0.0)
+    hist = [v / len(full) for v in hist]
+    t = days.get(dash) or {}
+    cur = [t.get(s) for s in slots]
+    n = -1
+    for i, v in enumerate(cur):
+        if v is not None:
+            n = i
+    if n < 0:
+        return None
+    today = [float(cur[i]) if i <= n and cur[i] is not None else 0.0 for i in range(len(slots))]
+    return hist, today, n
+
+
+def flow_pred(hist, v, n):
+    """近期量能强度外推：最近 30/40/60 分钟成交额 ÷ 历史同段占全天比例，多窗口取均值。
+    反映当日盘中量能的扩张/萎缩趋势（开盘啦等盘中预测同思路）。"""
+    tot = sum(hist)
+    if tot <= 0 or n < 0:
+        return None
+    ps = []
+    for K in FLOW_WINS:
+        if n + 1 < K:
+            continue
+        sm = sum(hist[n + 1 - K:n + 1])
+        if sm <= 0:
+            continue
+        ps.append(sum(v[n + 1 - K:n + 1]) * tot / sm)
+    return sum(ps) / len(ps) if ps else None
+
+
 def apply_pred(mkt, qdate, old):
-    """今日预测量能：优先按昨日同期同比外推，失败则用历史成交占比校准曲线；并给出昨日全天对比"""
+    """今日预测量能：历史 10 日分时形态基准 + 近 30/40/60 分钟量能强度趋势（趋势权重 0.85）；
+    数据不足时回退为历史成交占比校准曲线；并给出昨日全天对比。"""
     prev = (old or {}).get('mkt') if isinstance(old, dict) else {}
     prev = prev if isinstance(prev, dict) else {}
     old_td = (old or {}).get('td') if isinstance(old, dict) else None
@@ -406,16 +456,15 @@ def apply_pred(mkt, qdate, old):
     if full is not None:
         mkt['full_amt'] = full
 
-    # 昨日同期同比（与同花顺量能预测思路一致）：昨日全天 × 今日同期 / 昨日同期
+    # 拉取新浪 5 分钟数据：补全昨日全天成交额 + 提供历史形态与今日分时
+    days = None
     slot = slot_of(m) if 5 <= m <= 240 else ''
-    prev_slot = prev_full = None
     if slot:
         days = sina_minute_amt()
         if days:
             pdays = [d for d in days if d < dash and len(days[d]) >= 40]
             if pdays:
                 pd = max(pdays)
-                prev_slot = sum(v for k, v in days[pd].items() if k <= slot)
                 prev_full = round(sum(days[pd].values()), 2)
                 if prev_full:
                     mkt['prev_amt'] = prev_full
@@ -427,12 +476,38 @@ def apply_pred(mkt, qdate, old):
         if m >= 240:
             mkt['pred'] = round(mkt['amt'], 2)
             mkt['pred_method'] = 'close'
-        elif prev_slot and prev_full:
-            mkt['pred'] = round(prev_full * mkt['amt'] / prev_slot, 2)
-            mkt['pred_method'] = 'yoy'
         else:
-            mkt['pred'] = round(mkt['amt'] * 100.0 / curve_ratio(m), 2)
-            mkt['pred_method'] = 'curve'
+            mc = minute_curve(days, dash) if days else None
+            if mc:
+                hist, v, n = mc
+                cur = sum(v)
+                amt = mkt['amt']
+                scale = (amt / cur) if cur > 0 else 0
+                if 0.8 < scale < 1.25:
+                    if abs(scale - 1) > 1e-4:
+                        v = [x * scale for x in v]
+                    cur = amt
+                else:
+                    mc = None
+            if mc:
+                tot = sum(hist)
+                base = sum(hist[:n + 1])
+                p_hist = cur * tot / base if base > 0 else None
+                p_flow = flow_pred(hist, v, n)
+                if p_hist:
+                    mkt['pred_shape'] = round(p_hist, 2)
+                if p_flow:
+                    mkt['pred_flow'] = round(p_flow, 2)
+                if p_flow and p_hist:
+                    mkt['pred'] = round(FLOW_W * p_flow + (1 - FLOW_W) * p_hist, 2)
+                    mkt['pred_method'] = 'flow'
+                elif p_hist:
+                    mkt['pred'] = round(p_hist, 2)
+                    mkt['pred_method'] = 'curve'
+            if mkt.get('pred') is None:
+                mkt['pred_shape'] = round(mkt['amt'] * 100.0 / curve_ratio(m), 2)
+                mkt['pred'] = mkt['pred_shape']
+                mkt['pred_method'] = 'curve'
         if mkt.get('prev_amt'):
             mkt['pred_pct'] = round((mkt['pred'] / mkt['prev_amt'] - 1) * 100, 2)
             mkt['pred_diff'] = round(mkt['pred'] - mkt['prev_amt'], 2)
