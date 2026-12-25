@@ -29,9 +29,16 @@ def now_str():
 def pool(ep, sort, date):
     url = (API + ep + '?ut=' + UT + '&dpt=wz.ztzt&Pageindex=0&pagesize=500&sort='
            + sort + '&date=' + date + '&_=' + str(int(time.time() * 1000)))
-    r = requests.get(url, headers=HDR, timeout=12)
-    r.raise_for_status()
-    return r.json()
+    last = None
+    for i in range(2):
+        try:
+            r = requests.get(url, headers=HDR, timeout=7)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            last = e
+            time.sleep(0.4)
+    raise last
 
 
 def valid_zt():
@@ -41,11 +48,12 @@ def valid_zt():
         ds = (d - datetime.timedelta(days=i)).strftime('%Y%m%d')
         try:
             j = pool('getTopicZTPool', 'fbt:asc', ds)
-            data = (j or {}).get('data') or {}
-            if data.get('tc', 0) > 0:
-                return data, str(data.get('qdate') or ds)
         except Exception:
-            pass
+            # 接口网络异常：本轮直接失败，避免拿更早日期冒充，也避免逐日空等
+            return None, None
+        data = (j or {}).get('data') or {}
+        if data.get('tc', 0) > 0:
+            return data, str(data.get('qdate') or ds)
     return None, None
 
 
@@ -106,15 +114,16 @@ def ths_realhead(code):
 EM_HOSTS = ('push2.eastmoney.com', '1.push2.eastmoney.com', '82.push2.eastmoney.com')
 
 
-def em_get(path, retries=2, timeout=6):
-    for host in EM_HOSTS:
-        txt = get_retry('https://%s/api/qt/%s' % (host, path), HDR, retries=retries, timeout=timeout)
-        if not txt:
-            continue
-        try:
-            return json.loads(txt)
-        except Exception:
-            pass
+def em_get(path, retries=1, timeout=5):
+    for _ in range(2):
+        for host in EM_HOSTS:
+            txt = get_retry('https://%s/api/qt/%s' % (host, path), HDR, retries=retries, timeout=timeout)
+            if not txt:
+                continue
+            try:
+                return json.loads(txt)
+            except Exception:
+                pass
     return None
 
 
@@ -128,10 +137,17 @@ def bj_breadth():
     bu = bd = bf = 0
     for i in range(0, len(codes), 100):
         q = ','.join('bj' + c for c in codes[i:i + 100])
-        try:
-            r = requests.get('https://qt.gtimg.cn/q=' + q, headers=HDR, timeout=8)
-            r.encoding = 'gbk'
-        except Exception:
+        r = None
+        for _ in range(2):
+            try:
+                r = requests.get('https://qt.gtimg.cn/q=' + q, headers=HDR, timeout=10)
+                r.encoding = 'gbk'
+                if r.text.strip():
+                    break
+            except Exception:
+                r = None
+            time.sleep(0.4)
+        if r is None or not r.text.strip():
             return None
         for line in r.text.split(';'):
             if '"' not in line or '~' not in line:
