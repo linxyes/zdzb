@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""服务端抓取 A 股涨停/跌停/炸板快照（同花顺外，东财 push2ex 池）。
-与 hots 一致：由 GitHub Actions 定时调用，产出 zdzb_latest.json，页面只读快照。
+"""服务端抓取 A 股涨停/跌停/炸板快照（东财 push2ex 池，剔除 ST）及全市场涨跌家数、沪深京成交额。
+由 GitHub Actions 定时调用，产出 zdzb_latest.json，页面只读快照。
 """
 import json, sys, time, re, datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -8,7 +8,9 @@ import requests
 
 UT = '7eea3edcaed734bea9cbfc24409ed989'
 API = 'https://push2ex.eastmoney.com/'
-HDR = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://quote.eastmoney.com/'}
+HDR = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36',
+       'Referer': 'https://quote.eastmoney.com/'}
+THS_HDR = {'User-Agent': HDR['User-Agent'], 'Referer': 'https://q.10jqka.com.cn/'}
 BJ = datetime.timezone(datetime.timedelta(hours=8))
 NON_CONCEPT = re.compile(
     r'板块$|昨日|连板|涨停|龙虎榜|基金增仓|基金减仓|机构重仓|机构减仓|QFII|融资融券|沪股通|深股通|'
@@ -73,6 +75,84 @@ def concept_top(first):
     return [[k, v] for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
 
 
+def get_retry(url, headers=HDR, encoding='utf-8', retries=3, timeout=10):
+    for i in range(retries):
+        try:
+            r = requests.get(url, headers=headers, timeout=timeout)
+            r.raise_for_status()
+            r.encoding = encoding
+            return r.text
+        except Exception:
+            if i < retries - 1:
+                time.sleep(0.5)
+    return None
+
+
+def ths_realhead(code):
+    txt = get_retry('https://d.10jqka.com.cn/v2/realhead/%s/last.js?t=%d' % (code, int(time.time() * 1000)), THS_HDR)
+    if not txt:
+        return None
+    m = re.search(r'\((\{.*\})\)', txt)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1)).get('items')
+    except Exception:
+        return None
+
+
+def market_overview():
+    """全市场涨跌家数（同花顺 indexflash）+ 沪深京成交额（同花顺 realhead + 腾讯北证50）"""
+    mkt = {'up': None, 'down': None, 'flat': None, 'scope': '',
+           'amt': None, 'sh': None, 'sz': None, 'bj': None, 'ut': ''}
+    num = lambda d, k: float(d[k]) if d and d.get(k) not in (None, '') else None
+
+    sh, sz = ths_realhead('hs_1A0001'), ths_realhead('hs_399001')
+    a_sh, a_sz = num(sh, '19'), num(sz, '19')
+    if a_sh is not None:
+        mkt['sh'] = round(a_sh / 1e8, 2)
+    if a_sz is not None:
+        mkt['sz'] = round(a_sz / 1e8, 2)
+    mkt['ut'] = (sh or {}).get('updateTime') or ''
+
+    txt = get_retry('https://qt.gtimg.cn/q=sh000001,sz399001,bj899050', HDR, 'gbk')
+    if txt:
+        for line in txt.strip().split(';'):
+            if '"' not in line or '~' not in line:
+                continue
+            try:
+                f = line[line.index('"') + 1:line.rindex('"')].split('~')
+                code, amt = f[2], round(float(f[37]) / 1e4, 2)
+                if code == '000001' and mkt['sh'] is None:
+                    mkt['sh'] = amt
+                elif code == '399001' and mkt['sz'] is None:
+                    mkt['sz'] = amt
+                elif code == '899050':
+                    mkt['bj'] = amt
+            except Exception:
+                pass
+
+    if all(mkt[k] is not None for k in ('sh', 'sz', 'bj')):
+        mkt['amt'] = round(mkt['sh'] + mkt['sz'] + mkt['bj'], 2)
+
+    flash = get_retry('https://q.10jqka.com.cn/api.php?t=indexflash&', THS_HDR)
+    if flash:
+        try:
+            zd = json.loads(flash)['zdfb_data']
+            up, down = int(zd['znum']), int(zd['dnum'])
+            mkt.update(up=up, down=down, flat=max(0, sum(zd.get('zdfb') or []) - up - down), scope='全市场')
+        except Exception:
+            pass
+    if not mkt['scope']:
+        b = [d for d in (sh, sz) if d]
+        u = sum(int(float(d.get('38') or 0)) for d in b)
+        dn = sum(int(float(d.get('39') or 0)) for d in b)
+        tot = sum(int(float(d.get('37') or 0)) for d in b)
+        if tot:
+            mkt.update(up=u, down=dn, flat=max(0, tot - u - dn), scope='沪深')
+    return mkt
+
+
 def main(out):
     t0 = time.time()
     zt, qdate = valid_zt()
@@ -82,9 +162,9 @@ def main(out):
     dt = (pool('getTopicDTPool', 'fund:asc', qdate) or {}).get('data') or {}
     zb = (pool('getTopicZBPool', 'fbt:asc', qdate) or {}).get('data') or {}
     first = [x for x in (zt.get('pool') or []) if x.get('lbc') == 1]
-    ct = concept_top(first)
+    ct, mkt = concept_top(first), market_overview()
     data = {
-        'u': now_str(), 'td': qdate,
+        'u': now_str(), 'td': qdate, 'mkt': mkt,
         'zt': {'tc': zt.get('tc', 0), 'qdate': zt.get('qdate', qdate), 'pool': slim(zt.get('pool'))},
         'dt': {'tc': dt.get('tc', 0), 'pool': slim(dt.get('pool'))},
         'zb': {'tc': zb.get('tc', 0), 'pool': slim(zb.get('pool'))},
@@ -94,7 +174,8 @@ def main(out):
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     print('saved', out, '%.1fs' % (time.time() - t0),
           'u', data['u'], 'td', qdate, 'zt', data['zt']['tc'],
-          'dt', data['dt']['tc'], 'zb', data['zb']['tc'], '概念Top', len(ct))
+          'dt', data['dt']['tc'], 'zb', data['zb']['tc'], '概念Top', len(ct),
+          '涨跌', mkt['up'], mkt['down'], mkt['scope'], '成交', mkt['amt'])
     return True
 
 

@@ -12,15 +12,15 @@ on:
 permissions:
   contents: write
 
-# 同一时刻只保留一个循环：新运行接管旧循环；单次循环覆盖整个交易时段，扛住 cron 调度延迟
+# 不取消进行中的循环：新 run 排队衔接，最多保留 1 个 pending
 concurrency:
   group: zdzb-fetch
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,31 +41,42 @@ jobs:
             [ "$dow" -le 5 ] && [ "$hm" -ge 900 ] && [ "$hm" -le 1555 ]
           }
           fetch_once() {
-            if python3 fetch_zdzb.py zdzb_latest.json; then
-              git add zdzb_latest.json
-              if ! git diff --staged --quiet; then
-                git commit -m "chore: 更新涨跌炸板快照 $(TZ=Asia/Shanghai date +%Y%m%d%H%M)"
-                git pull --rebase origin main || git reset --hard origin/main
-                git push || git reset --hard origin/main
-              fi
-            else
+            if ! python3 fetch_zdzb.py zdzb_latest.json; then
               echo "抓取失败，保留旧快照"
+              return 0
             fi
+            git add zdzb_latest.json
+            git diff --staged --quiet && return 0
+            git commit -q -m "chore: 更新涨跌炸板快照 $(TZ=Asia/Shanghai date +%Y%m%d%H%M) [skip ci]"
+            for i in 1 2 3; do
+              git fetch -q origin main || { sleep 3; continue; }
+              if ! git rebase -q origin/main; then
+                git rebase --abort 2>/dev/null || true
+                git reset -q --hard origin/main
+                echo "快照冲突，放弃本次等下一轮"
+                return 0
+              fi
+              if git push -q origin HEAD:main; then
+                return 0
+              fi
+              sleep 3
+            done
+            echo "推送失败，等待下一轮重试"
           }
-          # 手动触发：先立即抓一次，非交易时段也能通过令牌提交最新抓取（抓完即退出）
+          # 手动触发：立即抓一次；非交易时段抓完即退出
           if [ "$EVENT" = "workflow_dispatch" ]; then
             fetch_once
             in_window || exit 0
+          elif ! in_window; then
+            echo "非交易时段，无需抓取"
+            exit 0
           fi
-          # 定时 / 手动均进入同一长循环：交易窗口内 5 分钟抓取，窗口外快照定格不抓
-          gap() {
-            if in_window; then echo 300; else echo 900; fi
-          }
-          END=$(( $(date +%s) + 19800 ))
-          while [ "$(date +%s)" -lt "$END" ]; do
-            T0=$(date +%s)
-            if in_window; then fetch_once; else echo "非交易时段，快照定格，等待交易窗口"; fi
-            G=$(gap)
-            SLEEP=$(( G - ( $(date +%s) - T0 ) ))
-            [ "$SLEEP" -gt 0 ] && sleep "$SLEEP"
+          # 交易时段内有限短循环：最多 10 轮、每轮 5 分钟（约 50 分钟），扛住 cron 调度延迟
+          for round in $(seq 1 10); do
+            if ! in_window; then
+              echo "已收盘，结束本轮运行"
+              break
+            fi
+            fetch_once
+            [ "$round" -lt 10 ] && sleep 300
           done
