@@ -20,7 +20,7 @@ NON_CONCEPT = re.compile(
     r'富时罗素|标准普尔|MSCI|中报|年报|季报|预增|预减|预盈|预亏|扭亏|增持|减持|回购|解禁|复牌|'
     r'高送转|分红|久不分红|低价股|高价股|微盘股|小盘股|大盘股|中盘股|超跌|新高|新低|热股|趋势股|'
     r'题材股|成长|价值|绩优|亏损|ST|昨日高振幅|连续|疑似|计划|重仓|减仓|含一字|标准普尔|富时|罗素', re.I)
-ZT_KEYS = ('c', 'n', 'lbc', 'fbt', 'lbt', 'fund', 'hybk', 'zbc', 'zdp')
+ZT_KEYS = ('c', 'n', 'lbc', 'fbt', 'lbt', 'fund', 'hybk', 'zbc', 'zdp', 'amount', 'zljlr')
 
 
 def now_str():
@@ -241,12 +241,15 @@ def kpl_zt_pool(rmap=None, zbc_map=None):
             c = str(r[0])
             m = rmap.get(c, {})
             tags = m.get('reason') or r[12] or r[5] or ''
+            AMT_I, ZL_I = 11, 8  # 开盘啦明细：11 成交额(元)，8 主力净额(元)
             out.append({
                 'c': c, 'n': str(r[1] or ''), 'lbc': m.get('lbc') or pid,
                 'fbt': kpl_ep_to_hhmmss(r[4]), 'lbt': kpl_ep_to_hhmmss(r[4]),
                 'fund': m.get('fund') if m.get('fund') is not None else r[6],
                 'hybk': str(r[5] or ''), 'zbc': zbc_map.get(c, 0),
                 'zdp': m.get('zdp') if m.get('zdp') is not None else (r[-1] if len(r) > 20 else None),
+                'amount': r[AMT_I] if len(r) > AMT_I and isinstance(r[AMT_I], (int, float)) else None,
+                'zljlr': r[ZL_I] if len(r) > ZL_I and isinstance(r[ZL_I], (int, float)) else None,
                 'kpl_reason': tags,
             })
     return out if out else None
@@ -803,7 +806,7 @@ def sync_archive(data, archive_path, quotes=None):
     entry = {
         'u': u,
         'zt': [[x['c'], x['n'], x.get('lbc', 1), x.get('fbt'), x.get('lbt'), x.get('fund'),
-                x.get('hybk', ''), x.get('zbc'), x.get('zdp')] for x in zt],
+                x.get('hybk', ''), x.get('zbc'), x.get('zdp'), x.get('amount'), x.get('zljlr')] for x in zt],
         'dt': [[x['c'], x['n'], x.get('lbt'), x.get('fund'), x.get('hybk', ''), x.get('zdp')] for x in dt],
         'zb': [[x['c'], x['n'], x.get('fbt'), x.get('hybk', ''), x.get('zbc'), x.get('zdp')] for x in zb],
         'concept': data.get('concept_top') or [],
