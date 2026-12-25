@@ -225,9 +225,11 @@ def kpl_ep_to_hhmmss(ts):
     return int(t.strftime('%H%M%S'))
 
 
-def kpl_zt_pool(rmap=None):
-    """开盘啦涨停个股明细（PidType 1..5，剔除 ST/脏行），对齐东财池结构。"""
+def kpl_zt_pool(rmap=None, zbc_map=None):
+    """开盘啦涨停个股明细（PidType 1..5，剔除 ST/脏行），对齐东财池结构。
+    开盘啦明细不含炸板次数，zbc 用东财涨停池同代码的 zbc 补齐（首板判断封板质量用）。"""
     rmap = rmap or {}
+    zbc_map = zbc_map or {}
     out = []
     for pid in range(1, 6):
         j = kpl_post({'c': 'HomeDingPan', 'a': 'DailyLimitPerformance', 'apiv': 'w39',
@@ -243,15 +245,17 @@ def kpl_zt_pool(rmap=None):
                 'c': c, 'n': str(r[1] or ''), 'lbc': m.get('lbc') or pid,
                 'fbt': kpl_ep_to_hhmmss(r[4]), 'lbt': kpl_ep_to_hhmmss(r[4]),
                 'fund': m.get('fund') if m.get('fund') is not None else r[6],
-                'hybk': str(r[5] or ''), 'zbc': 0,
+                'hybk': str(r[5] or ''), 'zbc': zbc_map.get(c, 0),
                 'zdp': m.get('zdp') if m.get('zdp') is not None else (r[-1] if len(r) > 20 else None),
                 'kpl_reason': tags,
             })
     return out if out else None
 
 
-def kpl_zb_pool():
-    """开盘啦炸板个股明细（DailyLimitPerformance2 Type=5，PidType=1 主板/2 补充）。"""
+def kpl_zb_pool(fbt_map=None):
+    """开盘啦炸板个股明细（DailyLimitPerformance2 Type=5，PidType=1/2）。
+    PidType=2 行没有炸板时间戳，用东财炸板池同代码 fbt 补齐。"""
+    fbt_map = fbt_map or {}
     out = {}
     for pid in (1, 2):
         j = kpl_post({'c': 'HomeDingPan', 'a': 'DailyLimitPerformance2', 'apiv': 'w43',
@@ -265,7 +269,7 @@ def kpl_zb_pool():
             ts = r[13] if pid == 1 and isinstance(r[13], (int, float)) and r[13] > 1e9 else None
             if pid == 2 and c in out:
                 continue
-            out[c] = {'c': c, 'n': str(r[1] or ''), 'fbt': kpl_ep_to_hhmmss(ts),
+            out[c] = {'c': c, 'n': str(r[1] or ''), 'fbt': kpl_ep_to_hhmmss(ts) or fbt_map.get(c),
                       'hybk': str(r[6] or ''), 'zbc': 0,
                       'zdp': r[5] if isinstance(r[5], (int, float)) else None}
     # PidType=2 包含大幅回撤股，仅保留与东财炸板池口径相近的高涨幅个股
@@ -893,7 +897,9 @@ def main(out):
         ct = concept_top(first)
 
     # 涨停/炸板个股明细：开盘啦主源，东财备源；跌停明细东财（开盘啦免登录无跌停个股列表）
-    zt_pool, zb_pool = kpl_zt_pool(rmap), kpl_zb_pool()
+    zbc_map = {x['c']: x.get('zbc') or 0 for x in (zt.get('pool') or [])}
+    zb_fbt_map = {x['c']: x.get('fbt') for x in (zb.get('pool') or []) if x.get('fbt')}
+    zt_pool, zb_pool = kpl_zt_pool(rmap, zbc_map), kpl_zb_pool(zb_fbt_map)
     zb_em_codes = {x['c'] for x in (zb.get('pool') or [])}
     if zb_pool and zb_em_codes:
         zb_pool = [x for x in zb_pool if x['fbt'] is not None or x['c'] in zb_em_codes]
