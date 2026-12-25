@@ -75,9 +75,21 @@ jobs:
             fetch_once
             exit 0
           fi
-          # 定时触发：仅在交易日 08:00-15:55 抓取，时段外直接退出
-          if ! in_window; then
+          # 定时触发：交易日 06:00 起接单（06:00-08:00 等到开盘），15:55 后退出
+          dow=$(TZ=Asia/Shanghai date +%u)
+          hm=$((10#$(TZ=Asia/Shanghai date +%H%M)))
+          if [ "$dow" -gt 5 ] || [ "$hm" -lt 600 ] || [ "$hm" -gt 1555 ]; then
             echo "非交易时段，无需抓取"
+            exit 0
+          fi
+          # 盘前唤醒（因 GitHub cron 常延迟数十分钟，提前等待以保 08:00 准时开抓）
+          guard=0
+          while ! in_window && [ "$guard" -lt 250 ]; do
+            sleep 30
+            guard=$((guard + 1))
+          done
+          if ! in_window; then
+            echo "未到交易时段，退出"
             exit 0
           fi
           # 交易时段内每 5 分钟抓取一次，直到收盘；单 run 到 6 小时上限后由 pending 的 run 接力，
