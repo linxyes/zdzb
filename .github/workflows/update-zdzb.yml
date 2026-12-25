@@ -19,8 +19,8 @@ concurrency:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    # 循环最多约 55 分钟，留足余量
-    timeout-minutes: 60
+    # 单 run 最长 6 小时；到点后排在 pending 的下一个 run 立即接力
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -73,12 +73,10 @@ jobs:
             echo "非交易时段，无需抓取"
             exit 0
           fi
-          # 交易时段内有限短循环：最多 10 轮、每轮 5 分钟（约 50 分钟），扛住 cron 调度延迟
-          for round in $(seq 1 10); do
-            if ! in_window; then
-              echo "已收盘，结束本轮运行"
-              break
-            fi
+          # 交易时段内每 5 分钟抓取一次，直到收盘；单 run 到 6 小时上限后由 pending 的 run 接力，
+          # 避免反复依赖可能延迟数十分钟的 GitHub cron
+          while in_window; do
             fetch_once
-            [ "$round" -lt 10 ] && sleep 300
+            sleep 300
           done
+          echo "已收盘，结束本轮运行"
