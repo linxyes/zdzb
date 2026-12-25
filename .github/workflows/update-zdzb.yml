@@ -52,7 +52,7 @@ jobs:
               echo "抓取失败，保留旧快照"
               return 0
             fi
-            git add zdzb_latest.json
+            git add zdzb_latest.json archive.json
             git diff --staged --quiet && return 0
             git commit -q -m "chore: 更新涨跌炸板快照 $(TZ=Asia/Shanghai date +%Y%m%d%H%M) [skip ci]"
             for i in 1 2 3; do

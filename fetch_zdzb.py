@@ -529,6 +529,120 @@ def apply_pred(mkt, qdate, old):
     return mkt
 
 
+ARCHIVE_MAX = 30       # 归档保留最近 30 个交易日
+TX_Q_URL = 'https://qt.gtimg.cn/q='
+
+
+def tx_quotes(codes):
+    """腾讯批量行情：返回 {code: 涨跌幅%}，用于统计昨日涨停股今日表现"""
+    out = {}
+    codes = list(codes)
+    for i in range(0, len(codes), 50):
+        batch = codes[i:i + 50]
+        q = ','.join(('sh' if c[0] == '6' else 'sz' if c[0] in '03' else 'bj') + c for c in batch)
+        for _ in range(3):
+            try:
+                r = requests.get(TX_Q_URL + q, headers={'User-Agent': HDR['User-Agent']}, timeout=6)
+                r.encoding = 'gbk'
+                for line in r.text.splitlines():
+                    m = re.match(r'v_[a-z]{2}(\d{6})="([^"]+)"', line)
+                    if not m:
+                        continue
+                    f = m.group(2).split('~')
+                    if len(f) > 32:
+                        try:
+                            out[m.group(1)] = float(f[32])
+                        except ValueError:
+                            pass
+                break
+            except Exception:
+                time.sleep(0.5)
+    return out
+
+
+def sync_archive(data, archive_path, quotes=None):
+    """收盘后把当日定稿写入 archive.json（保留 30 个交易日），并计算昨日榜单今日表现与一句话复盘。
+    盘中不写，避免盘中快照覆盖收盘定稿；内容无变化则不落盘。"""
+    u = data.get('u') or ''
+    m = re.match(r'\d\d-\d\d (\d\d):(\d\d)$', u)
+    if not m or int(m.group(1)) * 60 + int(m.group(2)) < 15 * 60:
+        return False
+    td = data.get('td')
+    if not td:
+        return False
+    try:
+        arc = json.load(open(archive_path, encoding='utf-8'))
+        if not isinstance(arc, dict):
+            arc = {}
+    except Exception:
+        arc = {}
+    zt = (data.get('zt') or {}).get('pool') or []
+    dt = (data.get('dt') or {}).get('pool') or []
+    zb = (data.get('zb') or {}).get('pool') or []
+    mkt = data.get('mkt') or {}
+    entry = {
+        'zt': [[x['c'], x['n'], x.get('lbc', 1), x.get('hybk', '')] for x in zt],
+        'dt': [[x['c'], x['n'], x.get('hybk', '')] for x in dt],
+        'zb': [[x['c'], x['n'], x.get('hybk', '')] for x in zb],
+        'concept': data.get('concept_top') or [],
+        'up': mkt.get('up'), 'down': mkt.get('down'), 'amt': mkt.get('amt'),
+        'zt_tc': (data.get('zt') or {}).get('tc', len(zt)),
+        'dt_tc': (data.get('dt') or {}).get('tc', len(dt)),
+        'zb_tc': (data.get('zb') or {}).get('tc', len(zb)),
+    }
+    days = sorted(k for k in arc if len(k) == 8 and k.isdigit())
+    prev = days[-1] if days and days[-1] < td else None
+    if prev:
+        p = arc[prev]
+        pcodes = [x[0] for x in p.get('zt', [])]
+        zt_set = {x['c'] for x in zt}
+        dt_set = {x['c'] for x in dt}
+        zb_set = {x['c'] for x in zb}
+        qmap = quotes if quotes is not None else tx_quotes(pcodes)
+        chgs = [qmap[c] for c in pcodes if c in qmap]
+        adv = sum(1 for c in pcodes if c in zt_set)
+        fell = sum(1 for c in pcodes if c in dt_set)
+        broken = sum(1 for c in pcodes if c in zb_set)
+        avg = round(sum(chgs) / len(chgs), 2) if chgs else None
+        ptop = (p.get('concept') or [])[:1]
+        pname = ptop[0][0] if ptop else ''
+        ctop = (data.get('concept_top') or [])[:3]
+        cnames = [x[0] for x in ctop]
+        keep = pname and pname in cnames
+        entry['prev_perf'] = {
+            'date': prev, 'total': len(pcodes), 'adv': adv,
+            'adv_rate': round(adv / len(pcodes) * 100, 1) if pcodes else None,
+            'avg_chg': avg, 'dt': fell, 'zb': broken,
+            'prev_top': pname, 'top_kept': keep,
+        }
+        if pcodes:
+            lead = ('昨日最强方向「%s」今日%s' % (pname, '延续' if keep else '退潮')) if pname else ''
+            parts = ['昨日涨停 %d 只，今日晋级 %d 只（%s%%）' % (len(pcodes), adv, entry['prev_perf']['adv_rate'])]
+            if avg is not None:
+                parts.append('平均涨幅 %+.2f%%' % avg)
+            if fell:
+                parts.append('跌停 %d 只' % fell)
+            if broken:
+                parts.append('炸板 %d 只' % broken)
+            if lead:
+                parts.append(lead)
+            if ctop:
+                parts.append('今日新方向「%s」' % ctop[0][0])
+            entry['review'] = '；'.join(parts) + '。'
+    arc[td] = entry
+    keep_days = sorted(arc)[-ARCHIVE_MAX:]
+    new_arc = {k: arc[k] for k in keep_days}
+    text = json.dumps(new_arc, ensure_ascii=False, separators=(',', ':'))
+    try:
+        if os.path.exists(archive_path) and open(archive_path, encoding='utf-8').read() == text:
+            return False
+    except Exception:
+        pass
+    with open(archive_path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return True
+
+
 def main(out):
     t0 = time.time()
     zt, qdate = valid_zt()
@@ -555,6 +669,7 @@ def main(out):
     }
     with open(out, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
+    sync_archive(data, os.path.join(os.path.dirname(os.path.abspath(out)), 'archive.json'))
     print('saved', out, '%.1fs' % (time.time() - t0),
           'u', data['u'], 'td', qdate, 'zt', data['zt']['tc'],
           'dt', data['dt']['tc'], 'zb', data['zb']['tc'], '概念Top', len(ct),
