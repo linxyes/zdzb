@@ -1,6 +1,6 @@
 name: diag-tencent
-on: workflow_dispatch
-permissions: {}
+on:
+  workflow_dispatch:
 jobs:
   d:
     runs-on: ubuntu-latest
