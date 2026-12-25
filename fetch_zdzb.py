@@ -87,20 +87,25 @@ def concept_top(first):
 
 
 # ---------- 开盘啦接口（免登录移动端接口，仅低频按需调用） ----------
-KPL_URL = 'https://apphq.longhuvip.com/w1/api/index.php'
+KPL_URLS = {
+    'hq': 'https://apphq.longhuvip.com/w1/api/index.php',
+    'whhq': 'https://apphwhq.longhuvip.com/w1/api/index.php',
+    'hwshq': 'https://apphwshhq.longhuvip.com/w1/api/index.php',
+    'his': 'https://apphis.longhuvip.com/w1/api/index.php',
+}
 KPL_HDR = {
     'User-Agent': 'lhb/5.13.0.9 (com.kaipanla.www; build:0; iOS 16.6.0) Alamofire/4.9.1',
     'Content-Type': 'application/x-www-form-urlencoded',
 }
-KPL_REASON_CACHE = os.path.join(tempfile.gettempdir(), 'kpl_zt_reason_cache.json')
 
 
-def kpl_post(params, retries=2, timeout=8):
+def kpl_post(params, retries=2, timeout=8, host='hq'):
     body = {'PhoneOSNew': 1, 'apiv': 'w35'}
     body.update(params)
+    url = KPL_URLS.get(host, KPL_URLS['hq'])
     for _ in range(retries):
         try:
-            r = requests.post(KPL_URL, headers=KPL_HDR, data=body, timeout=timeout)
+            r = requests.post(url, headers=KPL_HDR, data=body, timeout=timeout)
             if r.status_code == 200:
                 j = r.json()
                 if str(j.get('errcode')) == '0':
@@ -111,9 +116,17 @@ def kpl_post(params, retries=2, timeout=8):
     return None
 
 
+def kpl_info_rows(j):
+    """开盘啦 info 结构：[ [行, 行, ...] ] 或 [行, ...]"""
+    info = (j or {}).get('info') or []
+    if info and isinstance(info[0], list) and info[0] and isinstance(info[0][0], list):
+        return info[0]
+    return info
+
+
 def kpl_market():
     """开盘啦全市场情绪：涨跌家数、涨停/跌停家数、沪深京成交额（万元）、昨日成交额、较昨日%"""
-    j = kpl_post({'c': 'MarketMood', 'a': 'MoodNumCount', 'apiv': 'w43', 'VerSion': '5.22.0.2'})
+    j = kpl_post({'c': 'MarketMood', 'a': 'MoodNumCount', 'apiv': 'w43', 'VerSion': '5.22.0.2'}, host='hwshq')
     d = ((j or {}).get('list') or {})
     try:
         up, down = int(d['SZJS']), int(d['XDJS'])
@@ -131,7 +144,7 @@ def kpl_market():
 def kpl_rise_fall():
     """开盘啦涨跌停/炸板统计：[涨停, 跌停, 自然涨停, 曾跌停, 炸板率, 炸板, 日期]"""
     j = kpl_post({'c': 'HomeDingPan', 'a': 'RiseFallAnalysis', 'apiv': 'w43',
-                  'PhoneOSNew': 1, 'VerSion': '5.22.0.2'})
+                  'PhoneOSNew': 1, 'VerSion': '5.22.0.2'}, host='hwshq')
     info = ((j or {}).get('info') or [None])[0]
     if not isinstance(info, list) or len(info) < 7:
         return None
@@ -145,7 +158,7 @@ def kpl_rise_fall():
 def kpl_capacity():
     """开盘啦官方分钟级预测量能曲线，取不超过当前分钟的最后一条 yclnstr"""
     j = kpl_post({'c': 'HomeDingPan', 'a': 'MarketCapacity', 'apiv': 'w31',
-                  'PhoneOSNew': 2, 'VerSion': '5.12.0.1', 'Type': 0})
+                  'PhoneOSNew': 2, 'VerSion': '5.12.0.1', 'Type': 0}, host='hq')
     trends = (((j or {}).get('info') or {}).get('trends') or [])
     if not isinstance(trends, list) or not trends:
         return None
@@ -170,69 +183,93 @@ def kpl_capacity():
             'diff': float(m.group(4)) * (1 if m.group(3) == '增量' else -1)}
 
 
-def kpl_zt_reason(code, td):
-    """单股涨停原因 ZTReason，按交易日+代码缓存，避免盘中每 5 分钟重复请求"""
-    global _KPL_REASON_MEM
-    if _KPL_REASON_MEM.get('td') != td:
-        _KPL_REASON_MEM = {'td': td, 'r': {}}
-        try:
-            disk = json.load(open(KPL_REASON_CACHE, encoding='utf-8'))
-            if isinstance(disk, dict) and disk.get('td') == td and isinstance(disk.get('r'), dict):
-                _KPL_REASON_MEM['r'] = disk['r']
-        except Exception:
-            pass
-    cache = _KPL_REASON_MEM['r']
-    if code in cache:
-        return cache[code]
-    j = kpl_post({'c': 'StockL2Data', 'a': 'GetStockPanKou', 'StockID': code})
-    reason = ((j or {}).get('ZTReason') or '')
-    if reason:
-        cache[code] = reason
-        try:
-            with open(KPL_REASON_CACHE, 'w', encoding='utf-8') as f:
-                json.dump({'td': td, 'r': cache}, f, ensure_ascii=False, separators=(',', ':'))
-        except Exception:
-            pass
-    return reason
+def kpl_plate(date=None):
+    """开盘啦涨停复盘（实时/历史）：按复盘板块分组，返回 (板块Top, 个股原因映射)。
+    个股行 [0]代码 [1]名称 [4]涨幅 [6]涨停时间epoch [8]封单额 [9]连板标签 [10]连板数
+    [11]涨停原因短标签 [12]题材标签 [16]归因板块 [17]详细原因。"""
+    if date:
+        d = datetime.datetime.strptime(date, '%Y%m%d').strftime('%Y-%m-%d')
+        j = kpl_post({'c': 'HisLimitResumption', 'a': 'GetPlateInfo_w38', 'apiv': 'w47',
+                      'VerSion': '6.2.20.2', 'Date': d, 'st': 100, 'Index': 0}, host='his')
+    else:
+        j = kpl_post({'c': 'DailyLimitResumption', 'a': 'GetPlateInfo_w38', 'apiv': 'w42',
+                      'PhoneOSNew': 1, 'st': 1000, 'Index': 0}, host='hwshq')
+    lst = (j or {}).get('list') or []
+    if not isinstance(lst, list) or not lst:
+        return None, None
+    top, rmap = [], {}
+    for p in lst:
+        name, stocks = p.get('ZSName') or '', p.get('StockList') or []
+        if not stocks or name in ('其他', 'ST板块'):
+            continue
+        top.append([name, len(stocks)])
+        for r in stocks:
+            if isinstance(r, list) and len(r) > 11 and re.match(r'^\d{6}$', str(r[0])):
+                rmap[str(r[0])] = {
+                    'reason': str(r[11] or ''), 'tags': str(r[12] or ''),
+                    'plate': str(r[16] or ''), 'detail': str(r[17] or ''),
+                    'lbc': r[10] if isinstance(r[10], (int, float)) else 1,
+                    'fbt': r[6] if isinstance(r[6], (int, float)) else None,
+                    'fund': r[8] if isinstance(r[8], (int, float)) else None,
+                    'zdp': r[4] if isinstance(r[4], (int, float)) else None,
+                }
+    top = sorted(top, key=lambda kv: -kv[1])[:8]
+    return (top if top else None), (rmap if rmap else None)
 
 
-_KPL_REASON_MEM = {'td': '', 'r': {}}
+def kpl_ep_to_hhmmss(ts):
+    """开盘啦涨停/炸板时间戳（ Unix 秒）→ 东财 fbt 格式 HHMMSS 整数"""
+    if not isinstance(ts, (int, float)) or ts < 1e9:
+        return None
+    t = datetime.datetime.fromtimestamp(ts, BJ)
+    return int(t.strftime('%H%M%S'))
 
 
-def zt_reason_tags(reason):
-    """从 ZTReason 首段提取原因标签，如「机器人概念；…」→ 机器人概念，「量子科技+金融科技；…」→ 两个标签"""
-    head = re.split(r'[；;\n\r]', reason or '', maxsplit=1)[0].strip()
-    if not head or len(head) > 80:
-        return []
+def kpl_zt_pool(rmap=None):
+    """开盘啦涨停个股明细（PidType 1..5，剔除 ST/脏行），对齐东财池结构。"""
+    rmap = rmap or {}
     out = []
-    for t in re.split(r'[+＋、,，/／]', head):
-        t = t.strip(' 　*·-:：')
-        if 2 <= len(t) <= 12 and not re.search(r'\d{4}年|公告|互动易|投资者', t):
-            out.append(t)
-    return out
+    for pid in range(1, 6):
+        j = kpl_post({'c': 'HomeDingPan', 'a': 'DailyLimitPerformance', 'apiv': 'w39',
+                      'VerSion': '5.18.0.2', 'PhoneOSNew': 1, 'Order': 0,
+                      'st': 2000, 'Index': 0, 'PidType': pid, 'Type': 4}, host='whhq')
+        for r in kpl_info_rows(j):
+            if not isinstance(r, list) or len(r) < 9 or not re.match(r'^\d{6}$', str(r[0])):
+                continue
+            c = str(r[0])
+            m = rmap.get(c, {})
+            tags = m.get('reason') or r[12] or r[5] or ''
+            out.append({
+                'c': c, 'n': str(r[1] or ''), 'lbc': m.get('lbc') or pid,
+                'fbt': kpl_ep_to_hhmmss(r[4]), 'lbt': kpl_ep_to_hhmmss(r[4]),
+                'fund': m.get('fund') if m.get('fund') is not None else r[6],
+                'hybk': str(r[5] or ''), 'zbc': 0,
+                'zdp': m.get('zdp') if m.get('zdp') is not None else (r[-1] if len(r) > 20 else None),
+                'kpl_reason': tags,
+            })
+    return out if out else None
 
 
-def reason_top(pool, td):
-    """按开盘啦涨停原因标签聚合涨停股，返回 [[标签, 家数], ...] Top8；失败返回 None"""
-    codes = [x['c'] for x in (pool or []) if x.get('c')][:120]
-    if not codes:
-        return None
-    cnt, ok = {}, 0
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = [ex.submit(kpl_zt_reason, c, td) for c in codes]
-        for f in as_completed(futs):
-            try:
-                r = f.result()
-            except Exception:
-                r = ''
-            if r:
-                ok += 1
-            for tag in zt_reason_tags(r):
-                cnt[tag] = cnt.get(tag, 0) + 1
-    if ok < max(1, len(codes) // 3) or not cnt:
-        return None
-    return [[k, v] for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
-
+def kpl_zb_pool():
+    """开盘啦炸板个股明细（DailyLimitPerformance2 Type=5，PidType=1 主板/2 补充）。"""
+    out = {}
+    for pid in (1, 2):
+        j = kpl_post({'c': 'HomeDingPan', 'a': 'DailyLimitPerformance2', 'apiv': 'w43',
+                      'VerSion': '5.22.0.2', 'PhoneOSNew': 1, 'Order': 1,
+                      'PidType': pid, 'Type': 5, 'st': 1000, 'Index': 0}, host='whhq')
+        for r in kpl_info_rows(j):
+            if not isinstance(r, list) or len(r) < 18 or not re.match(r'^\d{6}$', str(r[0])):
+                continue
+            c = str(r[0])
+            # PidType=1 的 r[13] 为炸板时间戳；PidType=2 的 r[13] 为标记位，仅作补充
+            ts = r[13] if pid == 1 and isinstance(r[13], (int, float)) and r[13] > 1e9 else None
+            if pid == 2 and c in out:
+                continue
+            out[c] = {'c': c, 'n': str(r[1] or ''), 'fbt': kpl_ep_to_hhmmss(ts),
+                      'hybk': str(r[6] or ''), 'zbc': 0,
+                      'zdp': r[5] if isinstance(r[5], (int, float)) else None}
+    # PidType=2 包含大幅回撤股，仅保留与东财炸板池口径相近的高涨幅个股
+    return list(out.values()) if out else None
 
 def get_retry(url, headers=HDR, encoding='utf-8', retries=3, timeout=10):
     for i in range(retries):
@@ -800,20 +837,25 @@ def sync_archive(data, archive_path, quotes=None):
             'avg_chg': avg, 'dt': fell, 'zb': broken,
             'prev_top': pname, 'top_kept': keep,
         }
-        if pcodes:
-            lead = ('昨日最强方向「%s」今日%s' % (pname, '延续' if keep else '退潮')) if keep is not None and pname else ''
-            parts = ['昨日涨停 %d 只，今日晋级 %d 只（%s%%）' % (len(pcodes), adv, entry['prev_perf']['adv_rate'])]
-            if avg is not None:
-                parts.append('平均涨幅 %+.2f%%' % avg)
-            if fell:
-                parts.append('跌停 %d 只' % fell)
-            if broken:
-                parts.append('炸板 %d 只' % broken)
-            if lead:
-                parts.append(lead)
-            if ctop:
-                parts.append('今日新方向「%s」' % ctop[0][0])
-            entry['review'] = '；'.join(parts) + '。'
+        # 一句话总结只分析「昨日主线方向 → 今日主线方向」，晋级/涨幅/涨跌停/炸板在下方「昨日榜单今日表现」展示
+        ctop2 = (data.get('concept_top') or [])[:3]
+        if pname and ctop2:
+            pnum = (p.get('concept') or [[pname, 0]])[0][1]
+            tname, tnum = ctop2[0][0], ctop2[0][1]
+            if pname == tname:
+                entry['review'] = '昨日主线「%s」（%d 只）今日延续（%d 只），仍为最强方向%s。' % (
+                    pname, pnum, tnum, ('；「%s」（%d 只）居次' % (ctop2[1][0], ctop2[1][1])) if len(ctop2) > 1 else '')
+            elif pname in [x[0] for x in ctop2[1:]]:
+                entry['review'] = '昨日主线「%s」（%d 只）今日降温退居次席，主线切换至「%s」（%d 只）。' % (
+                    pname, pnum, tname, tnum)
+            else:
+                entry['review'] = '昨日主线「%s」（%d 只）今日退潮，主线切换至「%s」（%d 只）%s。' % (
+                    pname, pnum, tname, tnum,
+                    ('；「%s」（%d 只）跟随' % (ctop2[1][0], ctop2[1][1])) if len(ctop2) > 1 else '')
+        elif ctop2:
+            entry['review'] = '今日主线「%s」（%d 只）%s。' % (
+                ctop2[0][0], ctop2[0][1],
+                ('；「%s」（%d 只）居次' % (ctop2[1][0], ctop2[1][1])) if len(ctop2) > 1 else '')
     arc[td] = entry
     keep_days = sorted(arc)[-ARCHIVE_MAX:]
     new_arc = {k: arc[k] for k in keep_days}
@@ -843,20 +885,29 @@ def main(out):
     except Exception:
         old = None
         prev = None
+
+    # 涨停原因/主线板块 + 个股原因标签：开盘啦涨停复盘主源，东财概念备源
+    ct, rmap = kpl_plate()
+    ct_src = 'kpl' if ct else 'em'
+    if not ct:
+        ct = concept_top(first)
+
+    # 涨停/炸板个股明细：开盘啦主源，东财备源；跌停明细东财（开盘啦免登录无跌停个股列表）
+    zt_pool, zb_pool = kpl_zt_pool(rmap), kpl_zb_pool()
+    zb_em_codes = {x['c'] for x in (zb.get('pool') or [])}
+    if zb_pool and zb_em_codes:
+        zb_pool = [x for x in zb_pool if x['fbt'] is not None or x['c'] in zb_em_codes]
     mkt = market_overview(prev)
     zt_tc = mkt.pop('kpl_zt', None) or zt.get('tc', 0)
     dt_tc = mkt.pop('kpl_dt', None) or dt.get('tc', 0)
     zb_tc = mkt.pop('kpl_zb', None) or zb.get('tc', 0)
-    ct = reason_top(zt.get('pool'), qdate)
-    ct_src = 'kpl' if ct else 'em'
-    if not ct:
-        ct = concept_top(first)
     apply_pred(mkt, qdate, old)
     data = {
         'u': now_str(), 'td': qdate, 'mkt': mkt,
-        'zt': {'tc': zt_tc, 'qdate': zt.get('qdate', qdate), 'pool': slim(zt.get('pool'))},
+        'zt': {'tc': zt_tc, 'qdate': zt.get('qdate', qdate),
+               'pool': slim(zt_pool) if zt_pool else slim(zt.get('pool'))},
         'dt': {'tc': dt_tc, 'pool': slim(dt.get('pool'))},
-        'zb': {'tc': zb_tc, 'pool': slim(zb.get('pool'))},
+        'zb': {'tc': zb_tc, 'pool': slim(zb_pool) if zb_pool else slim(zb.get('pool'))},
         'concept_top': ct, 'concept_src': ct_src,
     }
     with open(out, 'w', encoding='utf-8') as f:
